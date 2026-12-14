@@ -36,6 +36,7 @@ import { SpotlightCarousel } from './components/SpotlightCarousel';
 import { StreamPlayerModal } from './components/StreamPlayerModal';
 import { TeamBadge } from './components/TeamBadge';
 import { TournamentGroup } from './components/TournamentGroup';
+import { WelcomeOnboarding } from './components/WelcomeOnboarding';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import {
   type AppSettings,
@@ -2124,6 +2125,8 @@ export default function App() {
           );
         })}
       </nav>
+
+      <WelcomeOnboarding />
 
       {/* Transient Toast Pill */}
       <AnimatePresence>
