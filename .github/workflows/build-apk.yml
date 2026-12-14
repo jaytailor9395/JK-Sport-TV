@@ -38,7 +38,7 @@ jobs:
           VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://ais-pre-vaypg2xzoarygxs3ttq5fo-895537068250.asia-east1.run.app' }}
         run: |
           npm install
-          npm install @capacitor/cli @capacitor/android
+          npm install @capacitor/cli@^7.4.3 @capacitor/android@^7.4.3
           npm run build
 
       - name: Sync Capacitor Android
