@@ -14,7 +14,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const REQUEST_TIMEOUT_MS = 12000;
+const REQUEST_TIMEOUT_MS = 25000;
 
 export interface SportCategory {
   id: string;
@@ -1079,8 +1079,18 @@ async function startServer() {
       const payload = { channels, updatedAt: new Date().toISOString() };
       setCached(cacheKey, payload, 5 * 60 * 1000);
       res.json(payload);
-    } catch {
-      res.status(502).json({ error: 'Unable to fetch Live TV channels' });
+    } catch (error) {
+      const stale = getStaleCached<{ channels?: unknown[] }>(cacheKey);
+      if (stale && Array.isArray(stale.channels) && stale.channels.length > 0) {
+        res.setHeader('X-JK-TV-Cache', 'stale');
+        res.json(stale);
+        return;
+      }
+      console.error('[JK Sport TV] Live TV upstream request failed:', error);
+      res.status(502).json({
+        error: 'Live TV source is temporarily unavailable',
+        retryable: true,
+      });
     }
   });
 
