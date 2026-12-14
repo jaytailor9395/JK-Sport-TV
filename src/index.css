@@ -259,3 +259,24 @@
     max-height: 100vh;
   }
 }
+
+
+/* Premium first-launch glass welcome with lightweight particle motion. */
+.jk-welcome-panel {
+  background: linear-gradient(145deg, rgba(21, 34, 43, 0.96), rgba(9, 17, 27, 0.96));
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255,255,255,.08);
+  transform-style: preserve-3d;
+  backdrop-filter: blur(22px);
+}
+.jk-welcome-logo {
+  background: linear-gradient(145deg, #6ee7b7, #10b981 58%, #047857);
+  box-shadow: 0 10px 0 #065f46, 0 18px 35px rgba(16,185,129,.28), inset 0 2px 0 rgba(255,255,255,.55);
+  transform: perspective(500px) rotateX(8deg);
+}
+.jk-particle {
+  background: radial-gradient(circle at 30% 30%, #d1fae5, #10b981 55%, rgba(16,185,129,.12));
+  box-shadow: 0 0 18px rgba(52,211,153,.55);
+}
+@media (prefers-reduced-motion: reduce) {
+  .jk-welcome-particles .jk-particle { animation: none !important; }
+}
