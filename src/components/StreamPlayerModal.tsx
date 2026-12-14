@@ -95,11 +95,19 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
     moved: boolean;
   } | null>(null);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null);
+  const fullscreenHistoryRef = useRef(false);
 
   useEffect(() => {
     if (!session || minimized) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onToggleMinimize();
+      if (e.key === 'Escape' || e.key === 'Backspace') {
+        if (document.fullscreenElement) {
+          e.preventDefault();
+          void document.exitFullscreen?.();
+        } else {
+          onToggleMinimize();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -107,10 +115,28 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
 
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (!active) {
+        try { screen.orientation?.unlock?.(); } catch { /* orientation lock is optional */ }
+        if (fullscreenHistoryRef.current) {
+          fullscreenHistoryRef.current = false;
+          window.history.back();
+        }
+      }
+    };
+    const onBackNavigation = () => {
+      if (document.fullscreenElement) {
+        fullscreenHistoryRef.current = false;
+        void document.exitFullscreen?.();
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('popstate', onBackNavigation);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('popstate', onBackNavigation);
+    };
   }, []);
 
   useEffect(() => {
@@ -353,13 +379,28 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
 
   if (!session) return null;
 
-  const toggleFullscreen = () => {
+  const toggleFullscreen = async () => {
     const el = stageRef.current;
     if (!el) return;
-    if (!document.fullscreenElement) {
-      el.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+    if (document.fullscreenElement) {
+      await document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+    try {
+      fullscreenHistoryRef.current = true;
+      window.history.pushState({ jkSportTvFullscreen: true }, '', window.location.href);
+      await el.requestFullscreen?.();
+      try {
+        await screen.orientation?.lock?.('landscape');
+      } catch {
+        // Orientation locking is not supported on every Android device/browser.
+      }
+    } catch {
+      if (fullscreenHistoryRef.current) {
+        fullscreenHistoryRef.current = false;
+        window.history.back();
+      }
+      onNotify('Fullscreen is not supported on this device');
     }
   };
 
@@ -484,7 +525,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
         className={
           minimized
             ? 'w-full apk-dock-3d rounded-2xl overflow-hidden flex items-center gap-3 p-2'
-            : 'w-full lg:max-w-4xl max-h-[95vh] apk-card-3d rounded-t-3xl lg:rounded-2xl overflow-hidden flex flex-col'
+            : 'w-full lg:max-w-4xl h-[min(95dvh,900px)] max-h-[100dvh] apk-card-3d rounded-t-3xl lg:rounded-2xl overflow-hidden flex flex-col'
         }
       >
         {!minimized && (
@@ -593,7 +634,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
             style={{ filter: brightness !== 1 ? `brightness(${brightness})` : undefined }}
-            className="relative w-full aspect-video bg-black flex items-center justify-center touch-pan-x"
+            className="apk-video-stage relative w-full aspect-video bg-black flex items-center justify-center touch-pan-x"
           >
             {loadingDetail ? (
               <div className="flex flex-col items-center gap-2 text-slate-300">
