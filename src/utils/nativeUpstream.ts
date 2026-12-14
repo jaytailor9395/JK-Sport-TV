@@ -1,3 +1,4 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   FeaturedEvent,
   MatchDetailResponse,
@@ -51,13 +52,27 @@ function isSafeHttp(url: string): boolean {
 }
 
 async function fetchJsonDirect<T>(url: string, timeoutMs = 25000): Promise<T> {
+  if (Capacitor.isNativePlatform()) {
+    const response = await CapacitorHttp.get({
+      url,
+      headers: { Accept: 'application/json, text/plain, */*' },
+      connectTimeout: timeoutMs,
+      readTimeout: timeoutMs,
+      responseType: 'json',
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return (typeof response.data === 'string'
+      ? JSON.parse(response.data)
+      : response.data) as T;
+  }
+
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
-      headers: {
-        Accept: 'application/json, text/plain, */*',
-      },
+      headers: { Accept: 'application/json, text/plain, */*' },
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
