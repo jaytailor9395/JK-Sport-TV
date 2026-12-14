@@ -161,6 +161,32 @@
   }
 }
 
+/* Edge-to-edge Android/iOS safe areas: keep controls clear of status bar, notch and gesture area. */
+@layer base {
+  html, body, #root {
+    min-height: 100%;
+  }
+
+  body {
+    padding: 0;
+    margin: 0;
+  }
+
+  #root {
+    min-height: 100dvh;
+  }
+}
+
+.apk-mobile-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@supports (padding-top: constant(safe-area-inset-top)) {
+  .apk-mobile-safe-top {
+    padding-top: constant(safe-area-inset-top);
+  }
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
