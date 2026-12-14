@@ -391,7 +391,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
       window.history.pushState({ jkSportTvFullscreen: true }, '', window.location.href);
       await el.requestFullscreen?.();
       try {
-        await screen.orientation?.lock?.('landscape');
+        await (screen.orientation as any)?.lock?.('landscape');
       } catch {
         // Orientation locking is not supported on every Android device/browser.
       }
