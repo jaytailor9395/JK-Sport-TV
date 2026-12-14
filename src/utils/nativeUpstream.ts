@@ -50,7 +50,7 @@ function isSafeHttp(url: string): boolean {
   }
 }
 
-async function fetchJsonDirect<T>(url: string, timeoutMs = 12000): Promise<T> {
+async function fetchJsonDirect<T>(url: string, timeoutMs = 25000): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
