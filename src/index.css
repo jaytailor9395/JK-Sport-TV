@@ -222,3 +222,40 @@
     scroll-behavior: auto !important;
   }
 }
+
+
+/* Immersive video stage: fill the display while fullscreen, including tall phones. */
+.apk-video-stage:fullscreen {
+  width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #000;
+  overflow: hidden;
+  touch-action: manipulation;
+}
+
+.apk-video-stage:fullscreen video,
+.apk-video-stage:fullscreen iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: 100vw;
+  max-height: 100dvh;
+  object-fit: contain;
+  border: 0;
+  background: #000;
+}
+
+@supports not (height: 100dvh) {
+  .apk-video-stage:fullscreen {
+    height: 100vh;
+    max-height: 100vh;
+  }
+  .apk-video-stage:fullscreen video,
+  .apk-video-stage:fullscreen iframe {
+    max-height: 100vh;
+  }
+}
