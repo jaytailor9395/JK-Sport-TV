@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">JK Sport TV</string>
+    <string name="title_activity_main">JK Sport TV</string>
+    <string name="package_name">com.jksporttv.live</string>
+    <string name="custom_url_scheme">com.jksporttv.live</string>
+</resources>
