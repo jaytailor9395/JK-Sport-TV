@@ -1,0 +1,6 @@
+{
+  "name": "Arena24",
+  "description": "Ad-free live sports scores, multi-category match streams, and global sports television.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

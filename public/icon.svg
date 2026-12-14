@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="jkBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172231"/>
+      <stop offset="100%" stop-color="#090D14"/>
+    </linearGradient>
+    <linearGradient id="jkAccent" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#jkBg)"/>
+  <rect x="20" y="20" width="472" height="472" rx="98" stroke="#10B981" stroke-opacity="0.35" stroke-width="6"/>
+  <rect x="34" y="34" width="444" height="444" rx="84" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+  <path d="M132 184V286C132 321 157 344 192 344C217 344 236 332 246 312" stroke="url(#jkAccent)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M286 168V344M286 258L376 168M318 228L382 344" stroke="#F8FAFC" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="386" cy="134" r="20" fill="#10B981"/>
+</svg>
