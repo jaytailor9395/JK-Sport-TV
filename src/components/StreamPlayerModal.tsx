@@ -254,21 +254,35 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
         videoEl.play().catch(() => {});
       });
 
+      let networkRetries = 0;
+      let mediaRetries = 0;
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          if (settings.autoFailover && activeServerIdx + 1 < servers.length) {
-            const nextIdx = activeServerIdx + 1;
-            setFailoverBanner(
-              `Server ${activeServerIdx + 1} dropped · Auto-switched to ${servers[nextIdx]?.label || `Server ${nextIdx + 1}`}`
-            );
-            setActiveServerIdx(nextIdx);
-          } else {
-            setStreamError(
-              servers.length > 1
-                ? `Stream failed on ${activeServer.label}. Switch to another server below.`
-                : 'Stream playback failed. Please retry in a moment.'
-            );
-          }
+        if (!data.fatal) return;
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
+          networkRetries += 1;
+          hls.startLoad();
+          return;
+        }
+
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+          mediaRetries += 1;
+          hls.recoverMediaError();
+          return;
+        }
+
+        if (settings.autoFailover && activeServerIdx + 1 < servers.length) {
+          const nextIdx = activeServerIdx + 1;
+          setFailoverBanner(
+            `Server ${activeServerIdx + 1} dropped · Auto-switched to ${servers[nextIdx]?.label || `Server ${nextIdx + 1}`}`
+          );
+          setActiveServerIdx(nextIdx);
+        } else {
+          setStreamError(
+            servers.length > 1
+              ? `Stream failed on ${activeServer.label}. Switch to another server below.`
+              : 'Stream playback failed. Please retry in a moment.'
+          );
         }
       });
 
@@ -628,7 +642,8 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                   title={session.title}
                   allowFullScreen
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                  referrerPolicy="no-referrer"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  loading="eager"
                   className="w-full h-full border-0 bg-black"
                 />
               ) : null
