@@ -1220,7 +1220,7 @@ export default function App() {
       </header>
 
       {/* Mobile Native 3D Android APK Top App Bar */}
-      <header className="lg:hidden shrink-0 z-30 apk-bar-3d backdrop-blur-md">
+      <header className="lg:hidden shrink-0 z-30 apk-bar-3d backdrop-blur-md apk-mobile-safe-top">
         <div className="px-3.5 h-15 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
