@@ -27,10 +27,12 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { JkBrandLogo } from './components/JkBrandLogo';
 import { LiveLineupOrganizer } from './components/LiveLineupOrganizer';
 import { LiveStreamTile } from './components/LiveStreamTile';
 import { MatchCard } from './components/MatchCard';
 import { type FrontStreamOption, SettingsPanel } from './components/SettingsPanel';
+import { SplashScreen } from './components/SplashScreen';
 import { SportIcon } from './components/SportIcon';
 import { SpotlightCarousel } from './components/SpotlightCarousel';
 import { StreamPlayerModal } from './components/StreamPlayerModal';
@@ -62,6 +64,7 @@ const ENABLED_SPORTS_KEY = 'arena24_enabled_sports_v1';
 const DEFAULT_SPORT_KEY = 'arena24_default_sport_v1';
 const THEME_STORAGE_KEY = 'arena24_theme_v1';
 const FRONT_STREAMS_KEY = 'arena24_front_streams_v1';
+const AUTOSTREAM_OFF_MIGRATED_KEY = 'jksport_autostream_off_v2';
 const PINNED_STREAMS_KEY = 'arena24_pinned_streams_v1';
 const SHOW_FRONT_HUD_KEY = 'arena24_show_front_hud_v1';
 const SETTINGS_STORAGE_KEY = 'jksport_settings_v1';
@@ -135,6 +138,7 @@ interface SpeechRecognitionInstanceLike {
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -199,6 +203,12 @@ export default function App() {
 
   const [frontStreamLimit, setFrontStreamLimit] = useState<FrontStreamOption>(() => {
     try {
+      const migrated = localStorage.getItem(AUTOSTREAM_OFF_MIGRATED_KEY);
+      if (migrated !== '1') {
+        localStorage.setItem(AUTOSTREAM_OFF_MIGRATED_KEY, '1');
+        localStorage.setItem(FRONT_STREAMS_KEY, 'off');
+        return 'off';
+      }
       const saved = localStorage.getItem(FRONT_STREAMS_KEY) as FrontStreamOption | null;
       if (saved && ['off', '1', '2', '3', '4', '6', 'auto'].includes(saved)) {
         return saved;
@@ -206,7 +216,7 @@ export default function App() {
     } catch {
       // fallback
     }
-    return '4';
+    return 'off';
   });
 
   const [pinnedStreamIds, setPinnedStreamIds] = useState<string[]>(() => {
@@ -284,7 +294,20 @@ export default function App() {
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [allEnabledMatches, setAllEnabledMatches] = useState<MatchItem[]>([]);
   const [featuredEvents, setFeaturedEvents] = useState<FeaturedEvent[]>([]);
-  const [tvChannels, setTvChannels] = useState<TvChannel[]>([]);
+  const [tvChannels, setTvChannels] = useState<TvChannel[]>(() => {
+    try {
+      const raw = localStorage.getItem('jksport_tv_cache_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed as TvChannel[];
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
   const [selectedCountry, setSelectedCountry] = useState('');
   const [lastSyncedAt, setLastSyncedAt] = useState('');
 
@@ -292,6 +315,7 @@ export default function App() {
   const [loadingTv, setLoadingTv] = useState(false);
   const [matchesError, setMatchesError] = useState<string | null>(null);
   const [tvError, setTvError] = useState<string | null>(null);
+  const tvInFlightRef = useRef<Promise<void> | null>(null);
 
   const [savedMatches, setSavedMatches] = useState<MatchItem[]>(() => {
     try {
@@ -501,31 +525,57 @@ export default function App() {
   }, []);
 
   const loadTvChannels = useCallback(async (force = false) => {
-    setLoadingTv(true);
-    setTvError(null);
-    try {
-      const data = await fetchApiJson<{ channels?: TvChannel[] }>(
-        `/api/tv${force ? '?refresh=1' : ''}`
-      );
-      setTvChannels(Array.isArray(data.channels) ? data.channels : []);
-    } catch {
-      setTvError('Unable to load Live TV channels. Please retry.');
-    } finally {
-      setLoadingTv(false);
+    if (tvInFlightRef.current) {
+      return tvInFlightRef.current;
     }
+    const task = (async () => {
+      setLoadingTv(true);
+      setTvError(null);
+      try {
+        const data = await fetchApiJson<{ channels?: TvChannel[] }>(
+          `/api/tv${force ? '?refresh=1' : ''}`
+        );
+        const list = Array.isArray(data.channels) ? data.channels : [];
+        if (list.length > 0) {
+          setTvChannels(list);
+          try {
+            localStorage.setItem('jksport_tv_cache_v1', JSON.stringify(list));
+          } catch {
+            // ignore storage quota
+          }
+        }
+      } catch {
+        setTvChannels((current) => {
+          if (current.length === 0) {
+            setTvError('Unable to load Live TV channels right now.');
+          }
+          return current;
+        });
+      } finally {
+        setLoadingTv(false);
+        tvInFlightRef.current = null;
+      }
+    })();
+    tvInFlightRef.current = task;
+    return task;
   }, []);
 
   useEffect(() => {
     loadSportsSummary(false);
     loadFeatured(false);
-    loadTvChannels(false);
+    const tvWarmTimer = window.setTimeout(() => {
+      void loadTvChannels(false);
+    }, 300);
+    return () => window.clearTimeout(tvWarmTimer);
   }, [loadSportsSummary, loadFeatured, loadTvChannels]);
 
   useEffect(() => {
     if (activeTab === 'matches') {
       loadMatches(selectedSport, enabledSports, false);
+    } else if (activeTab === 'tv' && (tvChannels.length === 0 || tvError)) {
+      void loadTvChannels(true);
     }
-  }, [activeTab, selectedSport, enabledSports, loadMatches]);
+  }, [activeTab, selectedSport, enabledSports, loadMatches, loadTvChannels, tvChannels.length, tvError]);
 
   // Configurable Auto-Sync Interval (15s / 30s / 60s / Off)
   useEffect(() => {
@@ -1131,6 +1181,7 @@ export default function App() {
         settings.tvRemoteMode ? 'tv-remote-mode' : ''
       }`}
     >
+      {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
       {/* Desktop 3D Native App Top Bar */}
       <header className="hidden lg:block sticky top-0 z-30 apk-bar-3d backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
@@ -1149,9 +1200,7 @@ export default function App() {
               onClick={() => setActiveTab('matches')}
               className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <div className="apk-btn-emerald-3d w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-lg tracking-tight text-slate-950">
-                JK
-              </div>
+              <JkBrandLogo withFrame className="w-10 h-10 shrink-0" />
               <div>
                 <div className="font-display text-2xl font-bold tracking-tight leading-none text-slate-950 dark:text-white">
                   JK Sport TV
@@ -1225,9 +1274,7 @@ export default function App() {
               onClick={() => setActiveTab('matches')}
               className="flex items-center gap-2 min-w-0 text-left shrink-0"
             >
-              <div className="apk-btn-emerald-3d w-9 h-9 rounded-xl flex items-center justify-center font-display font-bold text-base text-slate-950 shrink-0">
-                JK
-              </div>
+              <JkBrandLogo withFrame className="w-9 h-9 shrink-0" />
               <div className="min-w-0">
                 <div className="font-display text-xl font-bold tracking-tight leading-none text-slate-950 dark:text-white truncate">
                   JK Sport TV
@@ -2024,7 +2071,7 @@ export default function App() {
               </div>
             </div>
 
-            {tvError && (
+            {tvError && !loadingTv && tvChannels.length === 0 && (
               <div className="apk-card-3d border-rose-500/30 rounded-2xl p-6 text-center flex flex-col items-center gap-3">
                 <p className="text-sm text-rose-600 dark:text-rose-300">{tvError}</p>
                 <button
@@ -2262,9 +2309,7 @@ export default function App() {
               <div className="flex flex-col gap-5">
                 <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-white/[0.08]">
                   <div className="flex items-center gap-2.5">
-                    <div className="apk-btn-emerald-3d w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-lg text-slate-950">
-                      JK
-                    </div>
+                    <JkBrandLogo withFrame className="w-10 h-10 shrink-0" />
                     <div>
                       <div className="font-display text-xl font-bold leading-none text-slate-950 dark:text-white">
                         JK Sport TV

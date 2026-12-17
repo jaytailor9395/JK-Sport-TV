@@ -1,6 +1,8 @@
 # JK Sport TV — Changelog
 
 ## v2.0.x (Native Kotlin Signed Pro Release)
+- **3D Physics Animated Splash & Launcher Icon**: Added a 2.6-second 120Hz 3D spring-physics splash screen with 4-corner silk waves, 4-color animated Play-Triangle logo, and 4-color loading progress bar, plus matching Android adaptive icon & in-app logo.
+- **Zero Auto-Stream on Install/Launch**: Multi-View Wall and Spotlight auto-streams default to **Off** after install or launch so streams only play when you tap a match or TV channel.
 
 ### Security & Update Integrity
 - **Persistent 4096-bit RSA Release Signing**: Consistent signing certificate across every build so older versions update smoothly to newer versions without uninstalling or losing saved data.

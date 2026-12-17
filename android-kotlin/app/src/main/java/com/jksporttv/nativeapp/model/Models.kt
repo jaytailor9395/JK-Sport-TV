@@ -153,7 +153,7 @@ data class AppSettings(
     val gestureControls: Boolean = true,
     val remindersEnabled: Boolean = true,
     val preferredQuality: VideoQualityPreset = VideoQualityPreset.AUTO,
-    val multiViewLimit: Int = 2,
+    val multiViewLimit: Int = 0,
     val tvMode: Boolean = false,
     val syncIntervalSec: Int = 30
 )

@@ -32,33 +32,54 @@ class SportsRepository {
         .followRedirects(true)
         .build()
 
+    @Volatile
+    private var cachedTvChannels: List<TvChannel> = emptyList()
+
     private val userAgent =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
-    private suspend fun getString(url: String): String = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .header("Referer", "https://livelive24.com/")
-            .header("Origin", "https://livelive24.com")
-            .header("Accept", "application/json, text/plain, */*")
-            .build()
-        client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
-            res.body?.string() ?: throw IllegalStateException("Empty body")
+    private suspend fun getString(url: String, retries: Int = 1): String = withContext(Dispatchers.IO) {
+        var lastError: Throwable? = null
+        for (attempt in 0..retries) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", userAgent)
+                    .header("Referer", "https://livelive24.com/")
+                    .header("Origin", "https://livelive24.com")
+                    .header("Accept", "application/json, text/plain, */*")
+                    .build()
+                return@withContext client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
+                    res.body?.string() ?: throw IllegalStateException("Empty body")
+                }
+            } catch (err: Throwable) {
+                lastError = err
+                if (attempt < retries) Thread.sleep(450L)
+            }
         }
+        throw (lastError ?: IllegalStateException("Request failed"))
     }
 
-    private suspend fun getApiJson(path: String): String = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("$apiBase$path")
-            .header("User-Agent", "JKSportTV-Android/${BuildConfig.VERSION_NAME}")
-            .header("Accept", "application/json")
-            .build()
-        client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) throw IllegalStateException("Backend HTTP ${res.code}")
-            res.body?.string() ?: throw IllegalStateException("Empty backend body")
+    private suspend fun getApiJson(path: String, retries: Int = 1): String = withContext(Dispatchers.IO) {
+        var lastError: Throwable? = null
+        for (attempt in 0..retries) {
+            try {
+                val req = Request.Builder()
+                    .url("$apiBase$path")
+                    .header("User-Agent", "JKSportTV-Android/${BuildConfig.VERSION_NAME}")
+                    .header("Accept", "application/json")
+                    .build()
+                return@withContext client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) throw IllegalStateException("Backend HTTP ${res.code}")
+                    res.body?.string() ?: throw IllegalStateException("Empty backend body")
+                }
+            } catch (err: Throwable) {
+                lastError = err
+                if (attempt < retries) Thread.sleep(450L)
+            }
         }
+        throw (lastError ?: IllegalStateException("Backend request failed"))
     }
 
     private fun resolvePlaybackUrl(rawUrl: String): String {
@@ -426,46 +447,58 @@ class SportsRepository {
             }
             list
         }.getOrNull()
-        if (!backendTv.isNullOrEmpty()) return@withContext backendTv
+        if (!backendTv.isNullOrEmpty()) {
+            cachedTvChannels = backendTv
+            return@withContext backendTv
+        }
 
         // 2. Direct upstream fallback
-        val raw = getString("https://livelive24.com/tv.json")
-        val arr = JSONArray(raw)
-        val channels = ArrayList<Pair<Boolean, TvChannel>>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            var url = obj.optString("url", "").trim()
-            if (!SecurityGuard.isSafeStreamUrl(url)) continue
+        val directList = runCatching {
+            val raw = getString("https://livelive24.com/tv.json", retries = 2)
+            val arr = JSONArray(raw)
+            val channels = ArrayList<Pair<Boolean, TvChannel>>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                var url = obj.optString("url", "").trim()
+                if (!SecurityGuard.isSafeStreamUrl(url)) continue
 
-            val name = obj.optString("channel_name", "")
-                .ifBlank { obj.optString("name", "Channel ${i + 1}") }
-            if (url.contains("livelive24.com") && url.contains("live24tv.html")) {
-                val idParam = url.substringAfter("id=", "SPT1").substringBefore("&")
-                    .replace(Regex("[/\\\\.?&=]"), "")
-                    .ifBlank { "SPT1" }
-                url = "https://wideiptv.top/player/${URLEncoder.encode(idParam, "UTF-8")}"
-            }
-            if (!SecurityGuard.isSafeStreamUrl(url)) continue
+                val name = obj.optString("channel_name", "")
+                    .ifBlank { obj.optString("name", "Channel ${i + 1}") }
+                if (url.contains("livelive24.com") && url.contains("live24tv.html")) {
+                    val idParam = url.substringAfter("id=", "SPT1").substringBefore("&")
+                        .replace(Regex("[/\\\\.?&=]"), "")
+                        .ifBlank { "SPT1" }
+                    url = "https://wideiptv.top/player/${URLEncoder.encode(idParam, "UTF-8")}"
+                }
+                if (!SecurityGuard.isSafeStreamUrl(url)) continue
 
-            val category = obj.optString("category", "Sports").ifBlank { "Sports" }
-            val isHls = url.contains(".m3u8", ignoreCase = true)
-            val isPriority = category.equals("sports", ignoreCase = true) ||
-                Regex("tennis|cricket|willow|sky|star|ten|ptv|eurosport|bein|espn", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(name)
+                val category = obj.optString("category", "Sports").ifBlank { "Sports" }
+                val isHls = url.contains(".m3u8", ignoreCase = true)
+                val isPriority = category.equals("sports", ignoreCase = true) ||
+                    Regex("tennis|cricket|willow|sky|star|ten|ptv|eurosport|bein|espn", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(name)
 
-            channels.add(
-                isPriority to TvChannel(
-                    id = "tv-$i",
-                    name = name,
-                    image = obj.optString("image", "").takeIf { it.startsWith("http") } ?: "",
-                    country = obj.optString("country", "International").ifBlank { "International" },
-                    category = category,
-                    isHls = isHls,
-                    playbackUrl = url
+                channels.add(
+                    isPriority to TvChannel(
+                        id = "tv-$i",
+                        name = name,
+                        image = obj.optString("image", "").takeIf { it.startsWith("http") } ?: "",
+                        country = obj.optString("country", "International").ifBlank { "International" },
+                        category = category,
+                        isHls = isHls,
+                        playbackUrl = url
+                    )
                 )
-            )
+            }
+            channels.sortedByDescending { it.first }.map { it.second }
+        }.getOrNull()
+
+        if (!directList.isNullOrEmpty()) {
+            cachedTvChannels = directList
+            return@withContext directList
         }
-        channels.sortedByDescending { it.first }.map { it.second }
+        if (cachedTvChannels.isNotEmpty()) return@withContext cachedTvChannels
+        throw IllegalStateException("Unable to load Live TV channels")
     }
 
     private fun normalizeStatus(status: String?): MatchStatus {

@@ -73,7 +73,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _matchesError = MutableStateFlow<String?>(null)
     val matchesError: StateFlow<String?> = _matchesError.asStateFlow()
 
-    private val _tvChannels = MutableStateFlow<List<TvChannel>>(emptyList())
+    private val _tvChannels = MutableStateFlow<List<TvChannel>>(loadCachedTvChannels())
     val tvChannels: StateFlow<List<TvChannel>> = _tvChannels.asStateFlow()
 
     private val _loadingTv = MutableStateFlow(false)
@@ -128,10 +128,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var detailPollJob: Job? = null
     private var reminderLoopJob: Job? = null
 
+    private var tvFetchJob: Job? = null
+
     init {
-        refreshSportsCounts()
         refreshMatches()
-        refreshTvChannels()
+        viewModelScope.launch {
+            delay(350L)
+            refreshSportsCounts()
+            refreshTvChannels()
+        }
         restartAutoSyncLoop()
         startReminderWatcher()
     }
@@ -142,6 +147,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setActiveTab(tab: AppTab) {
         _activeTab.value = tab
+        if (tab == AppTab.TV && (_tvChannels.value.isEmpty() || _tvError.value != null)) {
+            refreshTvChannels()
+        }
     }
 
     fun setSelectedSport(sportId: String) {
@@ -226,12 +234,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshTvChannels() {
-        viewModelScope.launch {
+        if (tvFetchJob?.isActive == true) return
+        tvFetchJob = viewModelScope.launch {
             _loadingTv.value = true
             _tvError.value = null
             runCatching { repo.fetchTvChannels() }
-                .onSuccess { _tvChannels.value = it }
-                .onFailure { _tvError.value = "Unable to load Live TV channels." }
+                .onSuccess { list ->
+                    if (list.isNotEmpty()) {
+                        _tvChannels.value = list
+                        saveCachedTvChannels(list)
+                    }
+                }
+                .onFailure {
+                    if (_tvChannels.value.isEmpty()) {
+                        _tvError.value = "Unable to load Live TV channels."
+                    }
+                }
             _loadingTv.value = false
         }
     }
@@ -519,6 +537,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.edit().putString("reminders_json", arr.toString()).apply()
     }
 
+    private fun loadCachedTvChannels(): List<TvChannel> {
+        val raw = prefs.getString("tv_channels_cache_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val url = obj.optString("playbackUrl", "")
+                if (url.isBlank()) return@mapNotNull null
+                TvChannel(
+                    id = obj.optString("id", "tv-$idx"),
+                    name = obj.optString("name", "Channel"),
+                    image = obj.optString("image", ""),
+                    country = obj.optString("country", "International"),
+                    category = obj.optString("category", "Sports"),
+                    isHls = obj.optBoolean("isHls", false),
+                    playbackUrl = url
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCachedTvChannels(channels: List<TvChannel>) {
+        val arr = JSONArray()
+        channels.take(500).forEach { ch ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", ch.id)
+                    put("name", ch.name)
+                    put("image", ch.image)
+                    put("country", ch.country)
+                    put("category", ch.category)
+                    put("isHls", ch.isHls)
+                    put("playbackUrl", ch.playbackUrl)
+                }
+            )
+        }
+        prefs.edit().putString("tv_channels_cache_json", arr.toString()).apply()
+    }
+
     private fun loadSettings(): AppSettings {
         val qualityName = prefs.getString("preferred_quality", VideoQualityPreset.AUTO.name)
             ?: VideoQualityPreset.AUTO.name
@@ -535,7 +592,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             gestureControls = prefs.getBoolean("gesture_controls", true),
             remindersEnabled = prefs.getBoolean("reminders_enabled", true),
             preferredQuality = quality,
-            multiViewLimit = prefs.getInt("multi_view_limit", 2),
+            multiViewLimit = prefs.getInt("multi_view_limit_v2", 0),
             tvMode = prefs.getBoolean("tv_mode", false),
             syncIntervalSec = prefs.getInt("sync_interval", 30)
         )
@@ -552,7 +609,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putBoolean("gesture_controls", s.gestureControls)
             .putBoolean("reminders_enabled", s.remindersEnabled)
             .putString("preferred_quality", s.preferredQuality.name)
-            .putInt("multi_view_limit", s.multiViewLimit)
+            .putInt("multi_view_limit_v2", s.multiViewLimit)
             .putBoolean("tv_mode", s.tvMode)
             .putInt("sync_interval", s.syncIntervalSec)
             .apply()

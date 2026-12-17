@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
@@ -1695,73 +1696,147 @@ async function startServer() {
     res.json(payload);
   });
 
-  // 5. Global Sports & Live TV channels
-  app.get('/api/tv', async (req, res) => {
-    const force = req.query.refresh === '1';
-    const cacheKey = 'sports_tv_channels_all';
-    if (!force) {
-      const cached = getCached<unknown>(cacheKey);
-      if (cached) {
-        res.json(cached);
-        return;
+  // 5. Global Sports & Live TV channels (single-flight + retry + stale/disk fallback)
+  const TV_CACHE_KEY = 'sports_tv_channels_all';
+  const TV_DISK_CACHE_FILE = path.join(os.tmpdir(), 'jksport-tv-cache.json');
+  type TvChannelsPayload = {
+    channels: Array<{
+      id: string;
+      name: string;
+      image: string;
+      country: string;
+      category: string;
+      isHls: boolean;
+      playbackUrl: string;
+    }>;
+    updatedAt: string;
+  };
+  let tvInFlightPromise: Promise<TvChannelsPayload> | null = null;
+
+  function readDiskTvCache(): TvChannelsPayload | null {
+    try {
+      if (!fs.existsSync(TV_DISK_CACHE_FILE)) return null;
+      const parsed = JSON.parse(fs.readFileSync(TV_DISK_CACHE_FILE, 'utf8')) as TvChannelsPayload;
+      if (parsed && Array.isArray(parsed.channels) && parsed.channels.length > 0) {
+        return parsed;
+      }
+    } catch {
+      // ignore corrupt temp cache
+    }
+    return null;
+  }
+
+  async function fetchNormalizedTvPayload(): Promise<TvChannelsPayload> {
+    interface RawTvChannel {
+      channel_name?: string;
+      name?: string;
+      image?: string;
+      url?: string;
+      country?: string;
+      category?: string;
+    }
+
+    let raw: RawTvChannel[] | null = null;
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetchJsonWithTimeout<RawTvChannel[]>(
+          'https://livelive24.com/tv.json',
+          attempt === 0 ? 10000 : 15000
+        );
+        if (Array.isArray(res) && res.length > 0) {
+          raw = res;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
       }
     }
 
-    try {
-      interface RawTvChannel {
-        channel_name?: string;
-        name?: string;
-        image?: string;
-        url?: string;
-        country?: string;
-        category?: string;
-      }
+    if (!raw) {
+      throw lastErr instanceof Error ? lastErr : new Error('Upstream TV JSON unavailable');
+    }
 
-      const raw = await fetchJsonWithTimeout<RawTvChannel[]>('https://livelive24.com/tv.json');
-      const channels = (Array.isArray(raw) ? raw : [])
-        .filter((ch) => ch.url && isSafeHttpUrl(ch.url))
-        .map((ch, idx) => {
-          const name = ch.channel_name || ch.name || `Channel ${idx + 1}`;
-          let playerUrl = ch.url || '';
-          try {
-            const parsed = new URL(playerUrl);
-            if (
-              parsed.hostname.endsWith('livelive24.com') &&
-              parsed.pathname.includes('live24tv.html')
-            ) {
-              const id = (parsed.searchParams.get('id') || 'SPT1').replace(
-                /[/\\.?&=]/g,
-                ''
-              );
-              playerUrl = `https://wideiptv.top/player/${encodeURIComponent(id || 'SPT1')}`;
-            }
-          } catch {
-            // keep validated URL
+    const channels = raw
+      .filter((ch) => ch.url && isSafeHttpUrl(ch.url))
+      .map((ch, idx) => {
+        const name = ch.channel_name || ch.name || `Channel ${idx + 1}`;
+        let playerUrl = ch.url || '';
+        try {
+          const parsed = new URL(playerUrl);
+          if (
+            parsed.hostname.endsWith('livelive24.com') &&
+            parsed.pathname.includes('live24tv.html')
+          ) {
+            const id = (parsed.searchParams.get('id') || 'SPT1').replace(/[/\\.?&=]/g, '');
+            playerUrl = `https://wideiptv.top/player/${encodeURIComponent(id || 'SPT1')}`;
           }
+        } catch {
+          // keep validated URL
+        }
 
-          const isHls = /\.m3u8(\?|$)/i.test(playerUrl);
-          const isSportsPriority =
-            (ch.category || '').toLowerCase() === 'sports' ||
-            /\b(tennis|cricket|willow|sky|star|ten|ptv|eurosport|bein|espn)\b/i.test(name);
-          return {
-            id: `tv-${idx}`,
-            name,
-            image: ch.image && isSafeHttpUrl(ch.image) ? ch.image : '',
-            country: ch.country || 'International',
-            category: ch.category || 'Sports',
-            isHls,
-            isSportsPriority,
-            playbackUrl:
-              isHls && isAllowedHlsUrl(playerUrl)
-                ? `/api/hls?url=${encodeURIComponent(playerUrl)}`
-                : playerUrl,
-          };
-        })
-        .sort((a, b) => Number(b.isSportsPriority) - Number(a.isSportsPriority))
-        .map(({ isSportsPriority: _omit, ...rest }) => rest);
+        const isHls = /\.m3u8(\?|$)/i.test(playerUrl);
+        const isSportsPriority =
+          (ch.category || '').toLowerCase() === 'sports' ||
+          /\b(tennis|cricket|willow|sky|star|ten|ptv|eurosport|bein|espn)\b/i.test(name);
+        return {
+          id: `tv-${idx}`,
+          name,
+          image: ch.image && isSafeHttpUrl(ch.image) ? ch.image : '',
+          country: ch.country || 'International',
+          category: ch.category || 'Sports',
+          isHls,
+          isSportsPriority,
+          playbackUrl:
+            isHls && isAllowedHlsUrl(playerUrl)
+              ? `/api/hls?url=${encodeURIComponent(playerUrl)}`
+              : playerUrl,
+        };
+      })
+      .sort((a, b) => Number(b.isSportsPriority) - Number(a.isSportsPriority))
+      .map(({ isSportsPriority: _omit, ...rest }) => rest);
 
-      const payload = { channels, updatedAt: new Date().toISOString() };
-      setCached(cacheKey, payload, 5 * 60 * 1000);
+    const payload: TvChannelsPayload = { channels, updatedAt: new Date().toISOString() };
+    setCached(TV_CACHE_KEY, payload, 5 * 60 * 1000);
+    try {
+      fs.writeFileSync(TV_DISK_CACHE_FILE, JSON.stringify(payload), { mode: 0o600 });
+    } catch {
+      // ignore temp write failure
+    }
+    return payload;
+  }
+
+  async function loadTvPayload(force = false): Promise<TvChannelsPayload> {
+    if (!force) {
+      const cached = getCached<TvChannelsPayload>(TV_CACHE_KEY);
+      if (cached && cached.channels.length > 0) return cached;
+    }
+
+    if (!tvInFlightPromise) {
+      tvInFlightPromise = fetchNormalizedTvPayload().finally(() => {
+        tvInFlightPromise = null;
+      });
+    }
+
+    try {
+      return await tvInFlightPromise;
+    } catch {
+      const stale = getStaleCached<TvChannelsPayload>(TV_CACHE_KEY) || readDiskTvCache();
+      if (stale && stale.channels.length > 0) {
+        setCached(TV_CACHE_KEY, stale, 60 * 1000);
+        return stale;
+      }
+      throw new Error('Unable to fetch Live TV channels');
+    }
+  }
+
+  app.get('/api/tv', async (req, res) => {
+    const force = req.query.refresh === '1';
+    try {
+      const payload = await loadTvPayload(force);
       res.json(payload);
     } catch {
       res.status(502).json({ error: 'Unable to fetch Live TV channels' });
@@ -1879,6 +1954,9 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`JK Sport TV server running on http://0.0.0.0:${PORT}`);
+    setTimeout(() => {
+      void loadTvPayload(false).catch(() => {});
+    }, 1500);
   });
 }
 

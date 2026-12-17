@@ -81,6 +81,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,8 +150,14 @@ fun JKSportAppRoot(
     val activeMatchDetail by viewModel.activeMatchDetail.collectAsState()
     val loadingDetail by viewModel.loadingDetail.collectAsState()
     val lastSyncLabel by viewModel.lastSyncLabel.collectAsState()
+    var showSplash by rememberSaveable { mutableStateOf(true) }
 
     JKSportTheme(darkTheme = settings.darkTheme) {
+        if (showSplash) {
+            JkSplashScreen(onFinished = { showSplash = false })
+            return@JKSportTheme
+        }
+
         val activeSession = playerSession
         if (activeSession != null) {
             PlayerScreen(
@@ -191,15 +198,10 @@ fun JKSportAppRoot(
                     ),
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(EmeraldAccent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("JK", color = Color(0xFF042218), fontWeight = FontWeight.Black, fontSize = 15.sp)
-                            }
+                            JkPlayTriangleLogo(
+                                modifier = Modifier.size(36.dp),
+                                showFrame = true
+                            )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text("JK Sport TV", fontWeight = FontWeight.Bold, fontSize = 18.sp)
