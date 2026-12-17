@@ -1,5 +1,6 @@
 package com.jksporttv.nativeapp.data
 
+import com.jksporttv.nativeapp.BuildConfig
 import com.jksporttv.nativeapp.model.ALL_17_SPORTS
 import com.jksporttv.nativeapp.model.MatchDetail
 import com.jksporttv.nativeapp.model.MatchItem
@@ -23,8 +24,10 @@ import java.util.concurrent.TimeUnit
 
 class SportsRepository {
 
+    private val apiBase = BuildConfig.AI_STUDIO_API_BASE.trimEnd('/')
+
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
@@ -46,9 +49,106 @@ class SportsRepository {
         }
     }
 
+    private suspend fun getApiJson(path: String): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$apiBase$path")
+            .header("User-Agent", "JKSportTV-Android/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "application/json")
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Backend HTTP ${res.code}")
+            res.body?.string() ?: throw IllegalStateException("Empty backend body")
+        }
+    }
+
+    private fun resolvePlaybackUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        return if (trimmed.startsWith("/")) "$apiBase$trimmed" else trimmed
+    }
+
+    private fun parseNormalizedMatches(itemsArr: JSONArray): List<MatchItem> {
+        val out = ArrayList<MatchItem>(itemsArr.length())
+        for (i in 0 until itemsArr.length()) {
+            val obj = itemsArr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "")
+            if (id.isBlank()) continue
+            val periodsArr = obj.optJSONArray("periods") ?: JSONArray()
+            val periods = ArrayList<MatchPeriod>(periodsArr.length())
+            for (p in 0 until periodsArr.length()) {
+                val pObj = periodsArr.optJSONObject(p) ?: continue
+                periods.add(
+                    MatchPeriod(
+                        period = pObj.optString("period", "${p + 1}"),
+                        home = pObj.optString("home", "–"),
+                        away = pObj.optString("away", "–")
+                    )
+                )
+            }
+
+            val fbArr = obj.optJSONArray("fallbackServers") ?: JSONArray()
+            val fallbackServers = ArrayList<StreamServer>(fbArr.length())
+            for (s in 0 until fbArr.length()) {
+                val sObj = fbArr.optJSONObject(s) ?: continue
+                val resolvedUrl = resolvePlaybackUrl(sObj.optString("playbackUrl", ""))
+                if (SecurityGuard.isSafeStreamUrl(resolvedUrl)) {
+                    fallbackServers.add(
+                        StreamServer(
+                            id = sObj.optString("id", "fb-$s"),
+                            label = sObj.optString("label", "Server ${s + 1}"),
+                            quality = sObj.optString("quality", "HD"),
+                            isHls = sObj.optBoolean("isHls", resolvedUrl.contains(".m3u8", ignoreCase = true)),
+                            playbackUrl = resolvedUrl
+                        )
+                    )
+                }
+            }
+
+            val servingRaw = if (obj.isNull("servingTeam")) null else obj.optString("servingTeam", "").takeIf { it.isNotBlank() }
+
+            out.add(
+                MatchItem(
+                    id = id,
+                    numericId = obj.optLong("numericId", id.toLongOrNull() ?: 0L),
+                    sportId = obj.optString("sportId", "tennis"),
+                    sportLabel = obj.optString("sportLabel", "Sports"),
+                    tournament = obj.optString("tournament", "Live Match"),
+                    title = obj.optString("title", "Live Match"),
+                    homeName = obj.optString("homeName", "Home"),
+                    awayName = obj.optString("awayName", "Away"),
+                    homeLogo = obj.optString("homeLogo", ""),
+                    awayLogo = obj.optString("awayLogo", ""),
+                    homeScore = obj.optString("homeScore", "–"),
+                    awayScore = obj.optString("awayScore", "–"),
+                    setsHome = obj.optString("setsHome", ""),
+                    setsAway = obj.optString("setsAway", ""),
+                    gameHome = obj.optString("gameHome", ""),
+                    gameAway = obj.optString("gameAway", ""),
+                    servingTeam = servingRaw,
+                    status = normalizeStatus(obj.optString("status")),
+                    startIso = obj.optString("startIso", ""),
+                    clockLabel = obj.optString("clockLabel", ""),
+                    periods = periods,
+                    fallbackServers = fallbackServers
+                )
+            )
+        }
+        return out
+    }
+
     suspend fun fetchMatchesForSport(sportId: String): List<MatchItem> = withContext(Dispatchers.IO) {
-        val sportLabel = ALL_17_SPORTS.find { it.id == sportId }?.label ?: sportId
         val encodedSport = URLEncoder.encode(sportId, "UTF-8")
+
+        // 1. Primary: AI Studio backend (includes SportPlus + LiveLive24 category fallbacks)
+        val backendList = runCatching {
+            val raw = getApiJson("/api/matches/$encodedSport")
+            val root = JSONObject(raw)
+            val items = root.optJSONArray("items") ?: JSONArray()
+            parseNormalizedMatches(items)
+        }.getOrNull()
+        if (!backendList.isNullOrEmpty()) return@withContext backendList
+
+        // 2. Direct upstream fallback
+        val sportLabel = ALL_17_SPORTS.find { it.id == sportId }?.label ?: sportId
         val raw = getString("https://api.sportplustv.live/v5/matches/index?sport_id=$encodedSport&lang=en&offset=3600")
         val root = JSONObject(raw)
         val tournaments = root.optJSONObject("resolve")?.optJSONObject("mapTournaments")
@@ -116,6 +216,14 @@ class SportsRepository {
     }
 
     suspend fun fetchMatchesForSports(sportIds: List<String>): List<MatchItem> = coroutineScope {
+        val joined = URLEncoder.encode(sportIds.joinToString(","), "UTF-8")
+        val backendMulti = runCatching {
+            val raw = getApiJson("/api/matches/all?sports=$joined")
+            val root = JSONObject(raw)
+            parseNormalizedMatches(root.optJSONArray("items") ?: JSONArray())
+        }.getOrNull()
+        if (!backendMulti.isNullOrEmpty()) return@coroutineScope backendMulti
+
         val deferred = sportIds.map { id ->
             async {
                 runCatching { fetchMatchesForSport(id) }.getOrDefault(emptyList())
@@ -131,6 +239,29 @@ class SportsRepository {
     }
 
     suspend fun fetchSportsCounts(): List<SportCategory> = coroutineScope {
+        val backendCounts = runCatching {
+            val raw = getApiJson("/api/sports")
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("categories") ?: JSONArray()
+            val out = ArrayList<SportCategory>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "")
+                if (id.isBlank()) continue
+                out.add(
+                    SportCategory(
+                        id = id,
+                        label = obj.optString("label", id),
+                        group = obj.optString("group", "popular"),
+                        totalCount = obj.optInt("totalCount", 0),
+                        liveCount = obj.optInt("liveCount", 0)
+                    )
+                )
+            }
+            out
+        }.getOrNull()
+        if (!backendCounts.isNullOrEmpty()) return@coroutineScope backendCounts
+
         ALL_17_SPORTS.map { cat ->
             async {
                 val items = runCatching { fetchMatchesForSport(cat.id) }.getOrDefault(emptyList())
@@ -144,9 +275,75 @@ class SportsRepository {
 
     suspend fun fetchMatchDetail(matchId: String): MatchDetail = withContext(Dispatchers.IO) {
         val encoded = URLEncoder.encode(matchId, "UTF-8")
+
+        // 1. Primary: AI Studio backend (includes /api/hls proxy resolution + multi-server parsing)
+        val backendDetail = runCatching {
+            val raw = getApiJson("/api/match/$encoded")
+            val root = JSONObject(raw)
+            val detailId = root.optString("id", "").ifBlank { throw IllegalStateException("No match payload") }
+            val periodsArr = root.optJSONArray("periods") ?: JSONArray()
+            val periods = ArrayList<MatchPeriod>(periodsArr.length())
+            for (p in 0 until periodsArr.length()) {
+                val pObj = periodsArr.optJSONObject(p) ?: continue
+                periods.add(
+                    MatchPeriod(
+                        period = pObj.optString("period", "${p + 1}"),
+                        home = pObj.optString("home", "–"),
+                        away = pObj.optString("away", "–")
+                    )
+                )
+            }
+            val srvArr = root.optJSONArray("servers") ?: JSONArray()
+            val servers = ArrayList<StreamServer>(srvArr.length())
+            for (s in 0 until srvArr.length()) {
+                val sObj = srvArr.optJSONObject(s) ?: continue
+                val resolvedUrl = resolvePlaybackUrl(sObj.optString("playbackUrl", ""))
+                if (SecurityGuard.isSafeStreamUrl(resolvedUrl)) {
+                    servers.add(
+                        StreamServer(
+                            id = sObj.optString("id", "srv-${s + 1}"),
+                            label = sObj.optString("label", "Server ${s + 1}"),
+                            quality = sObj.optString("quality", "HD"),
+                            isHls = sObj.optBoolean("isHls", resolvedUrl.contains(".m3u8", ignoreCase = true)),
+                            playbackUrl = resolvedUrl
+                        )
+                    )
+                }
+            }
+            val homeName = root.optString("homeName", "Home")
+            val awayName = root.optString("awayName", "Away")
+            val servingRaw = if (root.isNull("servingTeam")) null else root.optString("servingTeam", "").takeIf { it.isNotBlank() }
+
+            MatchDetail(
+                id = detailId,
+                title = root.optString("title", "$homeName vs $awayName"),
+                homeName = homeName,
+                awayName = awayName,
+                homeLogo = root.optString("homeLogo", ""),
+                awayLogo = root.optString("awayLogo", ""),
+                homeScore = root.optString("homeScore", "–"),
+                awayScore = root.optString("awayScore", "–"),
+                setsHome = root.optString("setsHome", ""),
+                setsAway = root.optString("setsAway", ""),
+                gameHome = root.optString("gameHome", ""),
+                gameAway = root.optString("gameAway", ""),
+                servingTeam = servingRaw,
+                periods = periods,
+                status = normalizeStatus(root.optString("status")),
+                matchStatus = root.optString("matchStatus", ""),
+                venue = root.optString("venue", ""),
+                clockLabel = root.optString("clockLabel", ""),
+                servers = servers
+            )
+        }.getOrNull()
+        if (backendDetail != null && backendDetail.servers.isNotEmpty()) {
+            return@withContext backendDetail
+        }
+
+        // 2. Direct upstream fallback
         val raw = getString("https://api.onsport365.live/v5/matches/view?lang=en&id=$encoded")
         val root = JSONObject(raw)
-        val item = root.optJSONObject("item") ?: throw IllegalStateException("Match not found")
+        val item = root.optJSONObject("item") ?: return@withContext (backendDetail ?: throw IllegalStateException("Match not found"))
 
         val homeObj = item.optJSONObject("home")
         val awayObj = item.optJSONObject("away")
@@ -205,6 +402,33 @@ class SportsRepository {
     }
 
     suspend fun fetchTvChannels(): List<TvChannel> = withContext(Dispatchers.IO) {
+        // 1. Primary: AI Studio backend (/api/tv)
+        val backendTv = runCatching {
+            val raw = getApiJson("/api/tv")
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("channels") ?: JSONArray()
+            val list = ArrayList<TvChannel>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = resolvePlaybackUrl(obj.optString("playbackUrl", ""))
+                if (!SecurityGuard.isSafeStreamUrl(url)) continue
+                list.add(
+                    TvChannel(
+                        id = obj.optString("id", "tv-$i"),
+                        name = obj.optString("name", "Channel ${i + 1}"),
+                        image = obj.optString("image", ""),
+                        country = obj.optString("country", "International"),
+                        category = obj.optString("category", "Sports"),
+                        isHls = obj.optBoolean("isHls", url.contains(".m3u8", ignoreCase = true)),
+                        playbackUrl = url
+                    )
+                )
+            }
+            list
+        }.getOrNull()
+        if (!backendTv.isNullOrEmpty()) return@withContext backendTv
+
+        // 2. Direct upstream fallback
         val raw = getString("https://livelive24.com/tv.json")
         val arr = JSONArray(raw)
         val channels = ArrayList<Pair<Boolean, TvChannel>>(arr.length())

@@ -48,14 +48,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jksporttv.nativeapp.data.SportsRepository
 import com.jksporttv.nativeapp.model.MatchDetail
@@ -161,12 +165,20 @@ private fun MultiViewTile(
                                 .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
                                 .setDefaultRequestProperties(mapOf("Referer" to "https://livelive24.com/"))
                                 .setAllowCrossProtocolRedirects(true)
+                            val renderersFactory = DefaultRenderersFactory(context)
+                                .setEnableDecoderFallback(true)
+                            val loadControl = DefaultLoadControl.Builder()
+                                .setBufferDurationsMs(4_000, 12_000, 1_000, 2_000)
+                                .setPrioritizeTimeOverSizeThresholds(true)
+                                .build()
                             trackSelector.setParameters(
                                 trackSelector.buildUponParameters()
                                     .setMaxVideoBitrate(if (dataSaver) 750_000 else 1_800_000)
                             )
-                            ExoPlayer.Builder(context)
+                            ExoPlayer.Builder(context, renderersFactory)
                                 .setTrackSelector(trackSelector)
+                                .setLoadControl(loadControl)
+                                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
                                 .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
                                 .build()
                                 .apply {
@@ -199,6 +211,8 @@ private fun MultiViewTile(
                             factory = { ctx ->
                                 PlayerView(ctx).apply {
                                     useController = false
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    setKeepContentOnPlayerReset(true)
                                     player = exoPlayer
                                     layoutParams = ViewGroup.LayoutParams(
                                         ViewGroup.LayoutParams.MATCH_PARENT,

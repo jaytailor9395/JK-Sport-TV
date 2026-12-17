@@ -52,6 +52,11 @@ android {
         versionName = computedVersionName
 
         buildConfigField("String", "EXPECTED_CERT_SHA256", "\"$expectedCertSha256\"")
+        buildConfigField(
+            "String",
+            "AI_STUDIO_API_BASE",
+            "\"https://ais-pre-vaypg2xzoarygxs3ttq5fo-895537068250.asia-east1.run.app\""
+        )
 
         vectorDrawables {
             useSupportLibrary = true

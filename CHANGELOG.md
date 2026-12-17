@@ -9,9 +9,14 @@
 - **Encrypted Local Storage**: Favorites, reminders, pinned Multi-View streams, and settings stored in AES-256 `EncryptedSharedPreferences` backed by Android Keystore.
 - **MITM & WebView Hardening**: Enforces system-only CA trust (`network_security_config.xml`), disables ADB/cloud backup (`allowBackup="false"`), disables WebView file/content access, and validates stream URLs against unsafe schemes or private network SSRF.
 
+### Display, Safe-Area & 120Hz Smoothness (A-to-Z Android)
+- **Top & Bottom System Bar / Cutout Limits**: Strict `statusBars`, `navigationBars`, and `displayCutout` insets keep time, battery, camera punch-holes, and navigation bars completely clear of the player header, controls, HUD, and scorecard across Android 7–15+.
+- **Native 120Hz / 120fps Smooth Engine**: Selects the display's maximum supported refresh rate (`90Hz / 120Hz / 144Hz`) at full resolution and prevents Media3 playback from throttling UI refresh rates.
+- **Broad Hardware & Codec Support**: Hardware acceleration, decoder software fallback (`setEnableDecoderFallback`), audio focus handling, predictive back, and responsive stage sizing for phones, tablets, foldables, and Android TVs.
+
 ### Video Player & Multi-View
-- **Media3 ExoPlayer HLS + Ad-Blocked Fallback**: Smooth native HLS streaming with automatic server failover and ad-domain filtering for embed feeds.
-- **Pro Touch Gestures**: Vertical drag on the left adjusts brightness, right adjusts media volume, double-tap left toggles mute, double-tap right toggles fullscreen landscape.
+- **Media3 ExoPlayer HLS + Ad-Blocked Fallback**: Smooth native HLS streaming with tuned low-latency live buffering, automatic server failover, and ad-domain filtering for embed feeds.
+- **Pro Touch Gestures**: Vertical drag on the left adjusts brightness (auto-restores on exit), right adjusts media volume, double-tap left toggles mute, double-tap right toggles fullscreen landscape.
 - **Quality & Audio Controls**: Manual bitrate cap selector (`Auto`, `1080p`, `720p`, `480p`, `360p`), `Data Saver`, `Audio-Only` commentary mode, Picture-in-Picture (`PiP`), and external `VLC / MX Player` launch.
 - **Simultaneous Live Multi-View Wall**: Watch 1, 2, or 4 live matches together with instant 1-tap audio switching and live scoreboard HUD overlays.
 

@@ -806,10 +806,10 @@ async function startServer() {
       }
 
       const sessionId = crypto.randomBytes(32).toString('hex');
-      saveSessionEntry(sessionId, tokenData.access_token, login, avatarUrl);
-      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+      const sealedCookie = saveSessionEntry(sessionId, tokenData.access_token, login, avatarUrl);
+      res.cookie(SESSION_COOKIE_NAME, sealedCookie, {
         ...AUTH_COOKIE_OPTIONS,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
+        maxAge: 30 * 24 * 60 * 60 * 1000,
       });
       res.type('html').send(renderOAuthCallbackHtml(true));
     } catch (err) {
@@ -821,18 +821,181 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auth/status', (req, res) => {
+  let cachedEnvTokenProfile: {
+    token: string;
+    login?: string;
+    avatarUrl?: string;
+  } | null = null;
+
+  const SKIP_ENV_COOKIE = 'github_skip_env';
+
+  async function resolveGitHubAuth(
+    req: express.Request
+  ): Promise<{ accessToken: string; login?: string; avatarUrl?: string; source: 'session' | 'env' } | null> {
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const entry = getSessionEntry(sid);
+    const session = getSessionEntry(sid);
+    if (session?.accessToken) {
+      return {
+        accessToken: session.accessToken,
+        login: session.login,
+        avatarUrl: session.avatarUrl,
+        source: 'session',
+      };
+    }
+
+    if (req.cookies?.[SKIP_ENV_COOKIE] === '1') {
+      return null;
+    }
+
+    const envToken = process.env['GITHUB_TOKEN']?.trim();
+    if (!envToken) return null;
+
+    if (!cachedEnvTokenProfile || cachedEnvTokenProfile.token !== envToken) {
+      let login: string | undefined;
+      let avatarUrl: string | undefined;
+      try {
+        const userResp = await fetch('https://api.github.com/user', {
+          headers: {
+            Authorization: `Bearer ${envToken}`,
+            'User-Agent': 'JKSportTV-Builder/2.0',
+            Accept: 'application/vnd.github+json',
+          },
+        });
+        if (userResp.ok) {
+          const userJson = (await userResp.json()) as { login?: string; avatar_url?: string };
+          login = userJson.login;
+          avatarUrl = userJson.avatar_url;
+        }
+      } catch {
+        // optional profile lookup
+      }
+      cachedEnvTokenProfile = { token: envToken, login, avatarUrl };
+    }
+
+    return {
+      accessToken: envToken,
+      login: cachedEnvTokenProfile.login,
+      avatarUrl: cachedEnvTokenProfile.avatarUrl,
+      source: 'env',
+    };
+  }
+
+  app.get('/api/auth/status', async (req, res) => {
+    const resolved = await resolveGitHubAuth(req);
     const configured = Boolean(
-      process.env['GITHUB_CLIENT_ID']?.trim() && process.env['GITHUB_CLIENT_SECRET']?.trim()
+      process.env['GITHUB_TOKEN']?.trim() ||
+        (process.env['GITHUB_CLIENT_ID']?.trim() && process.env['GITHUB_CLIENT_SECRET']?.trim())
     );
     res.json({
       configured,
-      connected: Boolean(entry),
+      connected: Boolean(resolved),
+      source: resolved?.source || null,
       callbackUrl: getRedirectUri('/auth/callback'),
-      user: entry ? { login: entry.login || null, avatarUrl: entry.avatarUrl || null } : null,
+      user: resolved ? { login: resolved.login || null, avatarUrl: resolved.avatarUrl || null } : null,
     });
+  });
+
+  app.post('/api/auth/token', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+
+    const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!rawToken || rawToken.length > 300 || /\s/.test(rawToken)) {
+      res.status(400).json({
+        error: 'Please paste a valid GitHub Personal Access Token (ghp_... or github_pat_...).',
+      });
+      return;
+    }
+
+    try {
+      const userResp = await fetch('https://api.github.com/user', {
+        headers: {
+          Authorization: `Bearer ${rawToken}`,
+          'User-Agent': 'JKSportTV-Builder/2.0',
+          Accept: 'application/vnd.github+json',
+        },
+      });
+      if (!userResp.ok) {
+        res.status(400).json({
+          error:
+            'GitHub rejected this token (invalid or expired). Generate a Classic token with "repo" and "workflow" ticked.',
+        });
+        return;
+      }
+
+      const scopesHeader = userResp.headers.get('x-oauth-scopes');
+      const userJson = (await userResp.json()) as { login?: string; avatar_url?: string };
+      const login = userJson.login;
+      const avatarUrl = userJson.avatar_url;
+
+      if (scopesHeader !== null) {
+        const scopes = scopesHeader
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        if (scopes.length > 0 || rawToken.startsWith('ghp_')) {
+          const hasRepo = scopes.includes('repo');
+          const hasWorkflow = scopes.includes('workflow');
+          if (!hasRepo || !hasWorkflow) {
+            const missing = [!hasRepo ? 'repo' : null, !hasWorkflow ? 'workflow' : null]
+              .filter(Boolean)
+              .join(' + ');
+            res.status(400).json({
+              error: `Token is missing "${missing}" permission. Use "Create Classic GitHub Token" with both "repo" and "workflow" ticked.`,
+            });
+            return;
+          }
+        }
+      } else if (rawToken.startsWith('github_pat_')) {
+        const targetValidated = validateRepoSlug(
+          typeof req.body?.repo === 'string'
+            ? req.body.repo
+            : login
+              ? `${login}/JK-Sport-TV`
+              : undefined
+        );
+        if (targetValidated) {
+          const repoCheck = await fetch(
+            `https://api.github.com/repos/${targetValidated.fullName}`,
+            {
+              headers: {
+                Authorization: `Bearer ${rawToken}`,
+                'User-Agent': 'JKSportTV-Builder/2.0',
+                Accept: 'application/vnd.github+json',
+              },
+            }
+          );
+          if (repoCheck.ok) {
+            const repoJson = (await repoCheck.json()) as {
+              permissions?: { push?: boolean };
+            };
+            if (repoJson.permissions && repoJson.permissions.push === false) {
+              res.status(400).json({
+                error: `Fine-Grained token is read-only for ${targetValidated.fullName}. Click "Create Classic GitHub Token" (starts with ghp_) so "repo" + "workflow" write access works automatically.`,
+              });
+              return;
+            }
+          }
+        }
+      }
+
+      const sessionId = crypto.randomBytes(32).toString('hex');
+      const sealedCookie = saveSessionEntry(sessionId, rawToken, login, avatarUrl);
+      res.clearCookie(SKIP_ENV_COOKIE, AUTH_COOKIE_OPTIONS);
+      res.cookie(SESSION_COOKIE_NAME, sealedCookie, {
+        ...AUTH_COOKIE_OPTIONS,
+        maxAge: 30 * 24 * 60 * 60 * 1000,
+      });
+
+      res.json({
+        connected: true,
+        user: { login: login || null, avatarUrl: avatarUrl || null },
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to verify GitHub token right now.' });
+    }
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -843,6 +1006,12 @@ async function startServer() {
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     deleteSessionEntry(sid);
     res.clearCookie(SESSION_COOKIE_NAME, AUTH_COOKIE_OPTIONS);
+    if (process.env['GITHUB_TOKEN']?.trim()) {
+      res.cookie(SKIP_ENV_COOKIE, '1', {
+        ...AUTH_COOKIE_OPTIONS,
+        maxAge: 30 * 24 * 60 * 60 * 1000,
+      });
+    }
     res.json({ ok: true });
   });
 
@@ -883,11 +1052,14 @@ async function startServer() {
         error_description?: string;
       };
       if (!ghRes.ok || !data.device_code || !data.user_code) {
+        const rawErr = (data.error_description || data.error || '').trim();
+        const isNotFound = ghRes.status === 404 || rawErr.toLowerCase() === 'not found';
         res.status(400).json({
-          error:
-            data.error_description ||
-            data.error ||
-            'Device Flow failed. Ensure "Enable Device Flow" is checked in GitHub OAuth App.',
+          error: isNotFound
+            ? 'Enable Device Flow disabled/unsaved on GitHub OAuth App. Open github.com/settings/developers -> tick "Enable Device Flow" -> click "Update application" (or use clean Callback URL + Popup Login).'
+            : rawErr ||
+              'Device Flow failed. Ensure "Enable Device Flow" is checked in GitHub OAuth App.',
+          deviceFlowDisabled: isNotFound,
         });
         return;
       }
@@ -969,10 +1141,10 @@ async function startServer() {
         }
 
         const sessionId = crypto.randomBytes(32).toString('hex');
-        saveSessionEntry(sessionId, data.access_token, login, avatarUrl);
-        res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        const sealedCookie = saveSessionEntry(sessionId, data.access_token, login, avatarUrl);
+        res.cookie(SESSION_COOKIE_NAME, sealedCookie, {
           ...AUTH_COOKIE_OPTIONS,
-          maxAge: 7 * 24 * 60 * 60 * 1000,
+          maxAge: 30 * 24 * 60 * 60 * 1000,
         });
         res.json({
           status: 'connected',
@@ -1024,9 +1196,8 @@ async function startServer() {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getSessionEntry(sid);
-    if (!session) {
+    const auth = await resolveGitHubAuth(req);
+    if (!auth) {
       res.status(401).json({ error: 'Connect GitHub first before pushing.' });
       return;
     }
@@ -1041,7 +1212,7 @@ async function startServer() {
 
     try {
       const result = await pushProjectAndStartApkBuild({
-        token: session.accessToken,
+        token: auth.accessToken,
         owner: validated.owner,
         repo: validated.repo,
         rootDir: __dirname,
@@ -1063,9 +1234,8 @@ async function startServer() {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getSessionEntry(sid);
-    if (!session) {
+    const auth = await resolveGitHubAuth(req);
+    if (!auth) {
       res.status(401).json({ error: 'Connect GitHub first to trigger APK build.' });
       return;
     }
@@ -1079,7 +1249,7 @@ async function startServer() {
 
     try {
       const result = await triggerWorkflowRebuild({
-        token: session.accessToken,
+        token: auth.accessToken,
         owner: validated.owner,
         repo: validated.repo,
       });
@@ -1101,14 +1271,13 @@ async function startServer() {
       return;
     }
 
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getSessionEntry(sid);
+    const auth = await resolveGitHubAuth(req);
 
     try {
       const status = await fetchGitHubReleaseStatus({
         owner: validated.owner,
         repo: validated.repo,
-        token: session?.accessToken,
+        token: auth?.accessToken,
       });
       res.json(status);
     } catch {
@@ -1126,8 +1295,7 @@ async function startServer() {
       return;
     }
 
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getSessionEntry(sid);
+    const auth = await resolveGitHubAuth(req);
     const source = req.query['source'] === 'repo' ? 'repo' : 'release';
     const rawAssetId = typeof req.query['assetId'] === 'string' ? req.query['assetId'] : '';
     const rawName = typeof req.query['filename'] === 'string' ? req.query['filename'] : '';
@@ -1138,8 +1306,8 @@ async function startServer() {
     const headers: Record<string, string> = {
       'User-Agent': 'JKSportTV-Builder/2.0',
     };
-    if (session?.accessToken) {
-      headers['Authorization'] = `Bearer ${session.accessToken}`;
+    if (auth?.accessToken) {
+      headers['Authorization'] = `Bearer ${auth.accessToken}`;
     }
 
     if (source === 'release' && /^\d{1,15}$/.test(rawAssetId)) {

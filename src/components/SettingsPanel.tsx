@@ -205,9 +205,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [authStatus, setAuthStatus] = useState<{
     configured: boolean;
     connected: boolean;
+    source?: 'session' | 'env' | null;
     callbackUrl?: string;
     user: { login: string | null; avatarUrl: string | null } | null;
   } | null>(null);
+  const [tokenInput, setTokenInput] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [connectingToken, setConnectingToken] = useState(false);
   const [connectingGh, setConnectingGh] = useState(false);
   const [startingDeviceFlow, setStartingDeviceFlow] = useState(false);
   const [copiedUserCode, setCopiedUserCode] = useState(false);
@@ -247,6 +251,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const pollTimerRef = useRef<number | null>(null);
   const deviceTimerRef = useRef<number | null>(null);
   const deviceActiveRef = useRef(false);
+  const autoBuildPendingRef = useRef(false);
 
   const stopOAuthPolling = () => {
     if (pollTimerRef.current !== null) {
@@ -341,6 +346,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }, [githubRepo]);
 
   useEffect(() => {
+    void loadAuthStatus();
+  }, []);
+
+  useEffect(() => {
     if (subTab === 'app') {
       void loadAuthStatus();
       void checkGithubReleaseStatus(githubRepo);
@@ -416,17 +425,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         stopDevicePolling();
         setDeviceFlow(null);
         setPushError(null);
-        setPushMessage(
-          data.user?.login
-            ? `Connected as @${data.user.login}! Now tap "1-Click Push & Build APK".`
-            : 'GitHub connected! Now tap "1-Click Push & Build APK".'
-        );
         await loadAuthStatus();
         const nextRepo =
           data.user?.login && githubRepo === 'jaytailor9395/JK-Sport-TV'
             ? `${data.user.login}/JK-Sport-TV`
             : githubRepo;
-        void checkGithubReleaseStatus(nextRepo);
+        if (autoBuildPendingRef.current) {
+          autoBuildPendingRef.current = false;
+          await handleOneClickPushAndBuild(nextRepo);
+        } else {
+          setPushMessage(
+            data.user?.login
+              ? `Connected as @${data.user.login} (saved for 30 days)!`
+              : 'GitHub connected (saved for 30 days)!'
+          );
+          void checkGithubReleaseStatus(nextRepo);
+        }
         return;
       }
 
@@ -439,6 +453,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       }
 
       deviceActiveRef.current = false;
+      autoBuildPendingRef.current = false;
       stopDevicePolling();
       setDeviceFlow(null);
       setPushError(data.error || 'Code expired or authorization was denied. Generate a new code.');
@@ -450,11 +465,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   };
 
-  const handleStartDeviceFlow = async () => {
+  const handleStartDeviceFlow = async (autoBuild = true) => {
     setPushError(null);
     setPushMessage(null);
     setStartingDeviceFlow(true);
     deviceActiveRef.current = false;
+    autoBuildPendingRef.current = autoBuild;
     stopDevicePolling();
     try {
       const res = await fetch(apiUrl('/api/auth/device/start'), {
@@ -489,6 +505,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         void pollDeviceOnce();
       }, initialDelay);
     } catch (err) {
+      autoBuildPendingRef.current = false;
       setPushError(err instanceof Error ? err.message : 'Unable to start Quick Connect.');
     } finally {
       setStartingDeviceFlow(false);
@@ -524,12 +541,57 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   };
 
-  const handleOneClickPushAndBuild = async () => {
+  const handleConnectToken = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanedToken = tokenInput.trim();
+    if (!cleanedToken) {
+      setPushError('Paste your GitHub Personal Access Token first (ghp_... or github_pat_...).');
+      return;
+    }
+
+    setPushError(null);
+    setPushMessage(null);
+    setConnectingToken(true);
+    try {
+      const res = await fetch(apiUrl('/api/auth/token'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: cleanedToken,
+          repo: githubRepo.trim() || 'jaytailor9395/JK-Sport-TV',
+        }),
+      });
+      const data = (await res.json()) as {
+        connected?: boolean;
+        error?: string;
+        user?: { login: string | null; avatarUrl: string | null };
+      };
+      if (!res.ok || !data.connected) {
+        throw new Error(data.error || 'Unable to verify GitHub token.');
+      }
+
+      setTokenInput('');
+      setShowToken(false);
+      await loadAuthStatus();
+      const nextRepo =
+        data.user?.login && githubRepo === 'jaytailor9395/JK-Sport-TV'
+          ? `${data.user.login}/JK-Sport-TV`
+          : githubRepo;
+      setConnectingToken(false);
+      await handleOneClickPushAndBuild(nextRepo);
+    } catch (err) {
+      setConnectingToken(false);
+      setPushError(err instanceof Error ? err.message : 'GitHub token connection failed.');
+    }
+  };
+
+  const handleOneClickPushAndBuild = async (overrideRepo?: string) => {
     setPushError(null);
     setPushMessage(null);
     setPushingBuild(true);
     try {
-      const cleaned = githubRepo.trim() || 'jaytailor9395/JK-Sport-TV';
+      const cleaned = (overrideRepo || githubRepo).trim() || 'jaytailor9395/JK-Sport-TV';
       const res = await fetch(apiUrl('/api/github/one-click-push-build'), {
         method: 'POST',
         credentials: 'include',
@@ -544,6 +606,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         filesPushed?: number;
       };
       if (!res.ok) {
+        if (res.status === 401) {
+          void loadAuthStatus();
+        }
         throw new Error(data.error || 'Push & APK build failed.');
       }
       setPushMessage(
@@ -569,7 +634,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         body: JSON.stringify({ repo: cleaned }),
       });
       const data = (await res.json()) as { error?: string; repo?: string; branch?: string };
-      if (!res.ok) throw new Error(data.error || 'Unable to trigger build');
+      if (!res.ok) {
+        if (res.status === 401) {
+          void loadAuthStatus();
+        }
+        throw new Error(data.error || 'Unable to trigger build');
+      }
       setPushMessage(`APK rebuild triggered on ${data.repo} (${data.branch}).`);
       window.setTimeout(() => void checkGithubReleaseStatus(cleaned), 2000);
     } catch (err) {
@@ -1272,6 +1342,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleDisconnectGitHub()}
+                    title="Switch / Disconnect GitHub token"
                     className="apk-btn-3d min-h-[38px] px-3 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5 text-rose-500" />
@@ -1291,123 +1362,150 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
 
             {!authStatus?.connected ? (
-              <div className="apk-well-3d p-4 rounded-xl flex flex-col gap-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="apk-well-3d p-4 rounded-xl flex flex-col gap-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      Connect GitHub Once for In-App 1-Click Push &amp; APK Build
+                      Connect with GitHub Token (Direct — No OAuth Setup Needed)
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Use <strong>Quick Connect (8-Digit Code)</strong> — zero Redirect URL setup needed.
+                      Tap Create Token (pre-ticks <strong className="text-slate-800 dark:text-slate-200">repo</strong> +{' '}
+                      <strong className="text-slate-800 dark:text-slate-200">workflow</strong>), paste code below, and your APK builds immediately.
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void handleStartDeviceFlow()}
-                      disabled={startingDeviceFlow || connectingGh}
-                      className="apk-btn-emerald-3d min-h-[42px] px-4 rounded-xl text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      <span>{startingDeviceFlow ? 'Generating Code...' : 'Quick Connect (8-Digit Code)'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleConnectGitHub()}
-                      disabled={connectingGh || startingDeviceFlow}
-                      className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
-                    >
-                      <GitBranch className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>{connectingGh ? 'Connecting...' : 'Popup Login'}</span>
-                    </button>
-                  </div>
+                  <a
+                    href="https://github.com/settings/tokens/new?description=JK-Sport-TV-APK-Builder&scopes=repo,workflow"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="apk-btn-3d min-h-[38px] px-3.5 rounded-xl text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Create GitHub Token</span>
+                  </a>
                 </div>
 
-                {deviceFlow && (
-                  <div className="p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 flex flex-col gap-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-bold text-slate-900 dark:text-white">
-                          Enter this 8-digit code on GitHub (auto-connects once approved):
-                        </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                          Make sure you clicked <strong>Update application</strong> after checking{' '}
-                          <em>Enable Device Flow</em>.
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCancelDeviceFlow}
-                        className="apk-btn-3d min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 self-start sm:self-auto cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                        <span>Cancel</span>
-                      </button>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <div className="apk-well-3d px-4 py-2.5 rounded-xl font-mono text-lg sm:text-xl font-extrabold tracking-[0.2em] text-emerald-500 text-center select-all">
-                        {deviceFlow.userCode}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCopyUserCode}
-                        className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        {copiedUserCode ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        <span>{copiedUserCode ? 'Code Copied' : 'Copy Code'}</span>
-                      </button>
-                      <a
-                        href={deviceFlow.verificationUri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="apk-btn-emerald-3d min-h-[42px] px-4 rounded-xl text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Open github.com/login/device</span>
-                      </a>
-                    </div>
-
-                    <div className="flex items-center gap-2 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                      <RefreshCw className="w-3 h-3 animate-spin" />
-                      <span>Waiting for GitHub approval... this will connect automatically.</span>
-                    </div>
+                <form onSubmit={(e) => void handleConnectToken(e)} className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1 flex items-center">
+                    <input
+                      type={showToken ? 'text' : 'password'}
+                      value={tokenInput}
+                      onChange={(e) => setTokenInput(e.target.value)}
+                      placeholder="Paste GitHub token (ghp_... or github_pat_...)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="apk-well-3d w-full min-h-[44px] pl-3.5 pr-10 rounded-xl text-xs font-mono text-slate-900 dark:text-white bg-transparent outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowToken((prev) => !prev)}
+                      aria-label={showToken ? 'Hide token' : 'Show token'}
+                      className="absolute right-2.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
-                )}
+                  <button
+                    type="submit"
+                    disabled={connectingToken || pushingBuild || !tokenInput.trim()}
+                    className="apk-btn-emerald-3d min-h-[44px] px-5 rounded-xl text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                    <span>
+                      {connectingToken
+                        ? 'Verifying Token...'
+                        : pushingBuild
+                          ? 'Pushing & Building...'
+                          : 'Connect Token & Build APK'}
+                    </span>
+                  </button>
+                </form>
 
-                <div className="pt-2.5 border-t border-slate-200 dark:border-white/[0.06] flex flex-col gap-2 text-[11px] text-slate-600 dark:text-slate-300">
-                  <div>
-                    {authStatus && !authStatus.configured ? (
-                      <>
-                        Add <code className="font-mono text-emerald-500">GITHUB_CLIENT_ID</code> &amp;{' '}
-                        <code className="font-mono text-emerald-500">GITHUB_CLIENT_SECRET</code> in AI Studio{' '}
-                        <strong className="text-slate-900 dark:text-white">Settings → Secrets</strong>.
-                      </>
-                    ) : (
-                      <>
-                        Optional (only for Popup Login): GitHub OAuth App →{' '}
-                        <strong className="text-slate-900 dark:text-white">Authorization callback URL</strong>:
-                      </>
+                <details className="pt-2 border-t border-slate-200 dark:border-white/[0.06]">
+                  <summary className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                    Or connect via GitHub OAuth (8-Digit Code / Popup)
+                  </summary>
+                  <div className="mt-3 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleStartDeviceFlow(true)}
+                        disabled={startingDeviceFlow || connectingGh}
+                        className="apk-btn-3d min-h-[38px] px-3.5 rounded-xl text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        <KeyRound className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>{startingDeviceFlow ? 'Generating Code...' : '8-Digit Code Login'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleConnectGitHub()}
+                        disabled={connectingGh || startingDeviceFlow}
+                        className="apk-btn-3d min-h-[38px] px-3.5 rounded-xl text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        <GitBranch className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>{connectingGh ? 'Connecting...' : 'Popup Login'}</span>
+                      </button>
+                    </div>
+
+                    {deviceFlow && (
+                      <div className="p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 flex flex-col gap-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white">
+                            Enter this 8-digit code on GitHub:
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleCancelDeviceFlow}
+                            className="apk-btn-3d min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>Cancel</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <div className="apk-well-3d px-4 py-2.5 rounded-xl font-mono text-lg sm:text-xl font-extrabold tracking-[0.2em] text-emerald-500 text-center select-all">
+                            {deviceFlow.userCode}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleCopyUserCode}
+                            className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            {copiedUserCode ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>{copiedUserCode ? 'Code Copied' : 'Copy Code'}</span>
+                          </button>
+                          <a
+                            href={deviceFlow.verificationUri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="apk-btn-emerald-3d min-h-[42px] px-4 rounded-xl text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Open github.com/login/device</span>
+                          </a>
+                        </div>
+                      </div>
                     )}
+
+                    <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <code className="apk-well-3d flex-1 px-2.5 py-1.5 rounded-lg font-mono text-[11px] text-emerald-500 truncate">
+                        {clientCallbackUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopyCallback}
+                        className="apk-btn-3d min-h-[32px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedCallback ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedCallback ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <code className="apk-well-3d flex-1 px-2.5 py-1.5 rounded-lg font-mono text-[11px] text-emerald-500 truncate">
-                      {clientCallbackUrl}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={handleCopyCallback}
-                      className="apk-btn-3d min-h-[32px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      {copiedCallback ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedCallback ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                </div>
+                </details>
               </div>
             ) : (
               <div className="flex flex-col sm:flex-row gap-2">
@@ -1445,9 +1543,30 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </p>
             )}
             {pushError && (
-              <p role="alert" className="text-xs font-semibold text-rose-500">
-                {pushError}
-              </p>
+              <div role="alert" className="apk-well-3d p-3 rounded-xl border border-rose-500/35 flex flex-col gap-2">
+                <p className="text-xs font-semibold text-rose-500">{pushError}</p>
+                {authStatus?.connected && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href="https://github.com/settings/tokens/new?description=JK-Sport-TV-APK-Builder&scopes=repo,workflow"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="apk-btn-3d min-h-[34px] px-3 rounded-lg text-[11px] font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3 h-3 text-emerald-500" />
+                      <span>Create Classic Token (repo + workflow)</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleDisconnectGitHub()}
+                      className="apk-btn-emerald-3d min-h-[34px] px-3 rounded-lg text-[11px] font-bold text-slate-950 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>Switch / Paste Token</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
 
             {ghStatus?.latestRun && (

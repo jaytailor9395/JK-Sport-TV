@@ -23,13 +23,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,21 +77,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jksporttv.nativeapp.model.AppSettings
 import com.jksporttv.nativeapp.model.MatchDetail
@@ -165,6 +179,9 @@ fun PlayerScreen(
     }
 
     val activeServer = servers.getOrNull(activeServerIdx)
+    val config = LocalConfiguration.current
+    val portraitStageHeightDp = (config.screenWidthDp * 9f / 16f)
+        .coerceAtMost(config.screenHeightDp * 0.48f)
 
     Column(
         modifier = Modifier
@@ -176,7 +193,12 @@ fun PlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ObsidianSurface)
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars
+                            .union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onClose) {
@@ -248,7 +270,7 @@ fun PlayerScreen(
                 .fillMaxWidth()
                 .then(
                     if (inPipMode || isLandscapeFullscreen) Modifier.fillMaxSize()
-                    else Modifier.aspectRatio(16f / 9f)
+                    else Modifier.height(portraitStageHeightDp.dp)
                 )
                 .background(Color.Black)
                 .then(
@@ -394,6 +416,17 @@ fun PlayerScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .then(
+                            if (isLandscapeFullscreen) {
+                                Modifier.windowInsetsPadding(
+                                    WindowInsets.displayCutout
+                                        .union(WindowInsets.systemBars)
+                                        .only(WindowInsetsSides.Top + WindowInsetsSides.Start)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .padding(10.dp)
                 ) {
                     Row(
@@ -424,6 +457,11 @@ fun PlayerScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout
+                                .union(WindowInsets.systemBars)
+                                .only(WindowInsetsSides.Top + WindowInsetsSides.End)
+                        )
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -493,6 +531,17 @@ fun PlayerScreen(
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
+                        .then(
+                            if (isLandscapeFullscreen) {
+                                Modifier.windowInsetsPadding(
+                                    WindowInsets.displayCutout
+                                        .union(WindowInsets.systemBars)
+                                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Start)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .padding(10.dp)
                 ) {
                     Text(
@@ -510,7 +559,14 @@ fun PlayerScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .union(WindowInsets.displayCutout)
+                            .union(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    )
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -761,8 +817,24 @@ private fun NativeExoHlsPlayer(
             .setDefaultRequestProperties(mapOf("Referer" to "https://livelive24.com/"))
             .setAllowCrossProtocolRedirects(true)
 
-        ExoPlayer.Builder(context)
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(6_000, 20_000, 1_200, 2_500)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
             .apply {
@@ -807,6 +879,9 @@ private fun NativeExoHlsPlayer(
         factory = { ctx ->
             PlayerView(ctx).apply {
                 useController = true
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                setKeepContentOnPlayerReset(true)
+                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 player = exoPlayer
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,

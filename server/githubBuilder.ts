@@ -124,6 +124,19 @@ async function ghJson<T>(
   return { ok: res.ok, status: res.status, data: parsed };
 }
 
+function formatGitHubTokenError(rawMessage: string | undefined, fallback: string): string {
+  const msg = (rawMessage || '').trim();
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('resource not accessible by personal access token') ||
+    lower.includes('refusing to allow') ||
+    lower.includes('workflow') && lower.includes('scope')
+  ) {
+    return 'Token does not have write permission (Fine-Grained token missing Contents/Workflows Write, or missing "workflow" scope). Tap "Switch Token" and paste a Classic token (ghp_...) with "repo" + "workflow" ticked.';
+  }
+  return msg || fallback;
+}
+
 export async function pushProjectAndStartApkBuild(params: {
   token: string;
   owner: string;
@@ -152,10 +165,11 @@ export async function pushProjectAndStartApkBuild(params: {
 
   // 2. Look up or create target repository
   let defaultBranch = 'main';
-  const repoRes = await ghJson<{ default_branch?: string; message?: string }>(
-    `https://api.github.com/repos/${fullName}`,
-    token
-  );
+  const repoRes = await ghJson<{
+    default_branch?: string;
+    permissions?: { push?: boolean; admin?: boolean; pull?: boolean };
+    message?: string;
+  }>(`https://api.github.com/repos/${fullName}`, token);
 
   if (repoRes.status === 404) {
     if (owner.toLowerCase() !== currentLogin.toLowerCase()) {
@@ -175,13 +189,18 @@ export async function pushProjectAndStartApkBuild(params: {
       }
     );
     if (!createRes.ok) {
-      throw new Error(createRes.data.message || 'Failed to create GitHub repository.');
+      throw new Error(formatGitHubTokenError(createRes.data.message, 'Failed to create GitHub repository.'));
     }
     defaultBranch = createRes.data.default_branch || 'main';
     await new Promise((r) => setTimeout(r, 1400));
   } else if (!repoRes.ok) {
-    throw new Error(repoRes.data.message || 'Unable to access target GitHub repository.');
+    throw new Error(formatGitHubTokenError(repoRes.data.message, 'Unable to access target GitHub repository.'));
   } else {
+    if (repoRes.data.permissions && repoRes.data.permissions.push === false) {
+      throw new Error(
+        `GitHub token only has read access to ${fullName}. Tap "Switch Token" and create a Classic token (ghp_...) with "repo" + "workflow" ticked.`
+      );
+    }
     defaultBranch = repoRes.data.default_branch || 'main';
   }
 
@@ -221,15 +240,6 @@ export async function pushProjectAndStartApkBuild(params: {
     throw new Error('Could not resolve branch HEAD commit.');
   }
 
-  const commitObj = await ghJson<{ tree?: { sha?: string } }>(
-    `https://api.github.com/repos/${fullName}/git/commits/${baseCommitSha}`,
-    token
-  );
-  const baseTreeSha = commitObj.data.tree?.sha;
-  if (!baseTreeSha) {
-    throw new Error('Could not resolve base tree SHA.');
-  }
-
   // 4. Collect project files and upload Git blobs in controlled batches
   const files = collectRepoFilesForPush(rootDir);
   if (files.length === 0) {
@@ -254,7 +264,9 @@ export async function pushProjectAndStartApkBuild(params: {
           }
         );
         if (!blobRes.ok || !blobRes.data.sha) {
-          throw new Error(blobRes.data.message || `Failed to upload ${f.repoPath}`);
+          throw new Error(
+            formatGitHubTokenError(blobRes.data.message, `Failed to upload ${f.repoPath}`)
+          );
         }
         return {
           path: f.repoPath,
@@ -267,22 +279,54 @@ export async function pushProjectAndStartApkBuild(params: {
     treeEntries.push(...created);
   }
 
-  // 5. Create atomic tree + commit + fast-forward branch ref
+  // Preserve previously built APK binaries/release notes in remote apk/ if not overwritten locally
+  const pushedPaths = new Set(treeEntries.map((entry) => entry.path));
+  try {
+    const existingApkRes = await ghJson<
+      Array<{ name?: string; path?: string; sha?: string; type?: string }>
+    >(
+      `https://api.github.com/repos/${fullName}/contents/apk?ref=${encodeURIComponent(defaultBranch)}`,
+      token
+    );
+    if (existingApkRes.ok && Array.isArray(existingApkRes.data)) {
+      for (const item of existingApkRes.data) {
+        if (
+          item.type === 'file' &&
+          item.path &&
+          item.sha &&
+          !pushedPaths.has(item.path) &&
+          (item.path.endsWith('.apk') || item.path === 'apk/RELEASE_NOTES.md')
+        ) {
+          treeEntries.push({
+            path: item.path,
+            mode: '100644',
+            type: 'blob',
+            sha: item.sha,
+          });
+        }
+      }
+    }
+  } catch {
+    // apk/ may not exist yet on first push
+  }
+
+  // 5. Create clean root tree (omitting base_tree cleans out stale legacy workflows/Capacitor files) + commit + fast-forward branch ref
   const treeRes = await ghJson<{ sha?: string; message?: string }>(
     `https://api.github.com/repos/${fullName}/git/trees`,
     token,
     {
       method: 'POST',
       body: JSON.stringify({
-        base_tree: baseTreeSha,
         tree: treeEntries,
       }),
     }
   );
   if (!treeRes.ok || !treeRes.data.sha) {
     throw new Error(
-      treeRes.data.message ||
-        'Failed to create Git tree (ensure GitHub OAuth workflow & repo scopes are granted).'
+      formatGitHubTokenError(
+        treeRes.data.message,
+        'Failed to create Git tree (ensure GitHub token has repo + workflow permissions).'
+      )
     );
   }
 
@@ -299,7 +343,7 @@ export async function pushProjectAndStartApkBuild(params: {
     }
   );
   if (!newCommitRes.ok || !newCommitRes.data.sha) {
-    throw new Error(newCommitRes.data.message || 'Failed to create commit.');
+    throw new Error(formatGitHubTokenError(newCommitRes.data.message, 'Failed to create commit.'));
   }
 
   const patchRes = await ghJson<{ message?: string }>(
@@ -315,8 +359,10 @@ export async function pushProjectAndStartApkBuild(params: {
   );
   if (!patchRes.ok) {
     throw new Error(
-      patchRes.data.message ||
-        'Push rejected on branch ref. Reconnect GitHub with repo + workflow permissions.'
+      formatGitHubTokenError(
+        patchRes.data.message,
+        'Push rejected on branch ref. Tap "Switch Token" and connect a Classic token (ghp_...) with repo + workflow permissions.'
+      )
     );
   }
 
@@ -382,9 +428,12 @@ export async function fetchGitHubReleaseStatus(params: {
   const fullName = `${params.owner}/${params.repo}`;
   const headers = buildGhHeaders(params.token);
 
-  const [relRes, runsRes, apkFileRes] = await Promise.allSettled([
+  const [relRes, kotlinRunsRes, apkFileRes] = await Promise.allSettled([
     fetch(`https://api.github.com/repos/${fullName}/releases?per_page=1`, { headers }),
-    fetch(`https://api.github.com/repos/${fullName}/actions/runs?per_page=1`, { headers }),
+    fetch(
+      `https://api.github.com/repos/${fullName}/actions/workflows/build-kotlin-apk.yml/runs?per_page=1`,
+      { headers }
+    ),
     fetch(`https://api.github.com/repos/${fullName}/contents/apk/JK-Sport-TV-latest.apk`, {
       headers,
     }),
@@ -431,18 +480,40 @@ export async function fetchGitHubReleaseStatus(params: {
     stepsTotal: number;
   } | null = null;
 
-  if (runsRes.status === 'fulfilled' && runsRes.value.ok) {
-    const data = (await runsRes.value.json()) as {
-      workflow_runs?: Array<{
-        id?: number;
-        name?: string;
-        status?: string;
-        conclusion?: string | null;
-        updated_at?: string;
-      }>;
+  let run: {
+    id?: number;
+    name?: string;
+    path?: string;
+    status?: string;
+    conclusion?: string | null;
+    updated_at?: string;
+  } | undefined;
+
+  if (kotlinRunsRes.status === 'fulfilled' && kotlinRunsRes.value.ok) {
+    const data = (await kotlinRunsRes.value.json()) as {
+      workflow_runs?: Array<typeof run>;
     };
-    const run = data.workflow_runs?.[0];
-    if (run?.id) {
+    run = data.workflow_runs?.[0];
+  } else {
+    try {
+      const allRunsRes = await fetch(
+        `https://api.github.com/repos/${fullName}/actions/runs?per_page=8`,
+        { headers }
+      );
+      if (allRunsRes.ok) {
+        const allData = (await allRunsRes.json()) as {
+          workflow_runs?: Array<NonNullable<typeof run>>;
+        };
+        run =
+          allData.workflow_runs?.find((r) => r.path?.endsWith('build-kotlin-apk.yml')) ||
+          allData.workflow_runs?.[0];
+      }
+    } catch {
+      // ignore fallback error
+    }
+  }
+
+  if (run?.id) {
       let currentStep: string | null = null;
       let stepsCompleted = 0;
       let stepsTotal = 0;
@@ -475,10 +546,9 @@ export async function fetchGitHubReleaseStatus(params: {
         conclusion: run.conclusion ?? null,
         updatedAt: run.updated_at || '',
         currentStep,
-        stepsCompleted,
-        stepsTotal,
-      };
-    }
+      stepsCompleted,
+      stepsTotal,
+    };
   }
 
   const hasApkInRepo = apkFileRes.status === 'fulfilled' && apkFileRes.value.ok;
