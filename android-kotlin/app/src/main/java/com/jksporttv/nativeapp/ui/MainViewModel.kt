@@ -124,6 +124,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _lastSyncLabel = MutableStateFlow("")
     val lastSyncLabel: StateFlow<String> = _lastSyncLabel.asStateFlow()
 
+    private val _privacyAccepted = MutableStateFlow(
+        prefs.getBoolean("privacy_accepted_v1", false)
+    )
+    val privacyAccepted: StateFlow<Boolean> = _privacyAccepted.asStateFlow()
+
+    fun acceptPrivacyPolicy() {
+        prefs.edit().putBoolean("privacy_accepted_v1", true).apply()
+        _privacyAccepted.value = true
+    }
+
     private var syncJob: Job? = null
     private var detailPollJob: Job? = null
     private var reminderLoopJob: Job? = null
@@ -591,6 +601,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showScoreHud = prefs.getBoolean("show_score_hud", true),
             gestureControls = prefs.getBoolean("gesture_controls", true),
             remindersEnabled = prefs.getBoolean("reminders_enabled", true),
+            heroAutoSlide = prefs.getBoolean("hero_auto_slide", true),
             preferredQuality = quality,
             multiViewLimit = prefs.getInt("multi_view_limit_v2", 0),
             tvMode = prefs.getBoolean("tv_mode", false),
@@ -608,6 +619,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putBoolean("show_score_hud", s.showScoreHud)
             .putBoolean("gesture_controls", s.gestureControls)
             .putBoolean("reminders_enabled", s.remindersEnabled)
+            .putBoolean("hero_auto_slide", s.heroAutoSlide)
             .putString("preferred_quality", s.preferredQuality.name)
             .putInt("multi_view_limit_v2", s.multiViewLimit)
             .putBoolean("tv_mode", s.tvMode)

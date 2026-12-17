@@ -8,6 +8,8 @@ export type MultiViewLayout = 'auto' | 'master' | 'split2' | 'compact';
 
 export type SyncIntervalSec = 0 | 15 | 30 | 60;
 
+export type VideoQualityPref = 'auto' | '1080p' | '720p' | '480p' | '360p';
+
 export interface AppSettings {
   multiViewLayout: MultiViewLayout;
   autoFailover: boolean;
@@ -22,6 +24,8 @@ export interface AppSettings {
   remindersEnabled: boolean;
   notificationsAllowed: boolean;
   syncIntervalSec: SyncIntervalSec;
+  heroAutoSlide: boolean;
+  preferredQuality: VideoQualityPref;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -38,6 +42,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   remindersEnabled: true,
   notificationsAllowed: false,
   syncIntervalSec: 30,
+  heroAutoSlide: true,
+  preferredQuality: 'auto',
 };
 
 export interface MatchReminder {

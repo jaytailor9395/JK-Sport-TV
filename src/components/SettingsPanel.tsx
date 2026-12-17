@@ -42,7 +42,9 @@ import type {
   SportSummary,
   SyncIntervalSec,
   ThemeMode,
+  VideoQualityPref,
 } from '../types';
+import { JkBrandLogo } from './JkBrandLogo';
 import { LiveLineupOrganizer } from './LiveLineupOrganizer';
 import { SportIcon } from './SportIcon';
 import { apiUrl } from '../utils/api';
@@ -85,6 +87,8 @@ interface SettingsPanelProps {
   onRemoveReminder: (matchId: string) => void;
   onClearReminders: () => void;
   onEnableBrowserNotifications: () => void;
+  appVersion?: string;
+  onOpenPrivacyPolicy?: () => void;
 }
 
 const LAYOUT_OPTIONS: Array<{ id: MultiViewLayout; label: string; desc: string }> = [
@@ -99,6 +103,14 @@ const SYNC_OPTIONS: Array<{ value: SyncIntervalSec; label: string }> = [
   { value: 30, label: '30s Normal' },
   { value: 60, label: '60s Saver' },
   { value: 0, label: 'Off' },
+];
+
+const QUALITY_OPTIONS: Array<{ value: VideoQualityPref; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: '1080p', label: '1080p Full HD' },
+  { value: '720p', label: '720p HD' },
+  { value: '480p', label: '480p SD' },
+  { value: '360p', label: '360p Saver' },
 ];
 
 interface ToggleTileProps {
@@ -128,7 +140,7 @@ const ToggleTile: React.FC<ToggleTileProps> = ({
     }`}
   >
     <div className="min-w-0 flex items-center gap-2.5">
-      <Icon className={`w-4 h-4 shrink-0 ${checked ? 'text-slate-950' : 'text-emerald-500'}`} />
+      <Icon className={`w-4 h-4 shrink-0 ${checked ? 'text-slate-950' : 'text-cyan-400'}`} />
       <div className="min-w-0">
         <div className="text-xs sm:text-sm font-bold truncate">{title}</div>
         <div
@@ -188,6 +200,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRemoveReminder,
   onClearReminders,
   onEnableBrowserNotifications,
+  appVersion,
+  onOpenPrivacyPolicy,
 }) => {
   const [subTab, setSubTab] = useState<SettingsSubTab>('player');
   const [favInput, setFavInput] = useState('');
@@ -720,26 +734,45 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Settings Page Title + Reset */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white">
-            App Settings
-          </h1>
-          <p className="mt-0.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            Organized cleanly into Player, Sports, Alerts, and App &amp; APK tabs.
-          </p>
-        </div>
+      {/* Hotstar "My Space & Pro Settings" Profile Banner */}
+      <section className="relative overflow-hidden rounded-3xl border border-cyan-400/20 bg-gradient-to-br from-[#0F1B35] via-[#091224] to-[#060913] p-5 sm:p-6 shadow-[0_20px_44px_-16px_rgba(0,0,0,0.82)]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-20 -left-12 w-56 h-56 rounded-full opacity-25 blur-3xl bg-[#00C2FF]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-20 -right-12 w-56 h-56 rounded-full opacity-20 blur-3xl bg-[#FFD60A]"
+        />
 
-        <button
-          type="button"
-          onClick={onResetAllSettings}
-          className="apk-btn-3d min-h-[40px] px-3.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Reset Defaults</span>
-        </button>
-      </div>
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <JkBrandLogo withFrame className="w-12 h-12 shrink-0" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                  App Settings
+                </h1>
+                <span className="rounded-full bg-cyan-400/20 border border-cyan-400/35 px-2.5 py-0.5 text-[10px] font-mono font-bold text-cyan-300 uppercase">
+                  Hotstar Pro
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-300">
+                {enabledSports.length} sports · Quality {settings.preferredQuality.toUpperCase()} · {favoriteNames.length + reminders.length} alerts · Multi-View {frontStreamLimit === 'off' ? 'Off' : frontStreamLimit}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onResetAllSettings}
+            className="min-h-[40px] px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-cyan-300" />
+            <span>Reset Defaults</span>
+          </button>
+        </div>
+      </section>
 
       {/* Clean Settings Sub-Tabs Switcher */}
       <div
@@ -936,6 +969,35 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 checked={settings.mediaSessionEnabled}
                 onToggle={() => onUpdateSetting('mediaSessionEnabled', !settings.mediaSessionEnabled)}
               />
+              <ToggleTile
+                icon={Flame}
+                title="Hero Auto-Slide"
+                description="Cycle spotlight matches every 6s"
+                checked={settings.heroAutoSlide}
+                onToggle={() => onUpdateSetting('heroAutoSlide', !settings.heroAutoSlide)}
+              />
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] flex flex-col gap-2">
+              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Preferred Stream Quality
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {QUALITY_OPTIONS.map((q) => (
+                  <button
+                    key={q.value}
+                    type="button"
+                    onClick={() => onUpdateSetting('preferredQuality', q.value)}
+                    className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold cursor-pointer ${
+                      settings.preferredQuality === q.value
+                        ? 'apk-btn-emerald-3d text-slate-950'
+                        : 'apk-btn-3d text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
         </div>
@@ -1319,6 +1381,27 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 ))}
               </div>
             </div>
+
+            {onOpenPrivacyPolicy && (
+              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                    <span>Privacy Policy, Source Attribution &amp; Terms</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Entertainment disclaimer · External public stream sources · App {appVersion || 'v2.0.0'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenPrivacyPolicy}
+                  className="apk-btn-3d min-h-[40px] px-4 rounded-xl text-xs font-bold text-cyan-600 dark:text-cyan-300 shrink-0 cursor-pointer"
+                >
+                  View Policy &amp; Terms
+                </button>
+              </div>
+            )}
           </section>
 
           <section className="apk-card-3d rounded-2xl p-5 flex flex-col gap-4">

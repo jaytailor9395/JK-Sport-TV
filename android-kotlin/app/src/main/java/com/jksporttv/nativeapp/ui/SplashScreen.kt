@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jksporttv.nativeapp.BuildConfig
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -592,6 +593,31 @@ fun JkSplashScreen(
                     fontWeight = FontWeight.Medium
                 )
             }
+        }
+
+        // Bottom App Version Footer
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .systemBarsPadding()
+                .padding(bottom = 22.dp)
+                .graphicsLayer { alpha = titleAlpha.value },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = "JK Sport TV  ·  v${BuildConfig.VERSION_NAME}",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.5.sp
+            )
+            Text(
+                text = "Powered by Hotstar Pro Engine",
+                color = Color.White.copy(alpha = 0.52f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }

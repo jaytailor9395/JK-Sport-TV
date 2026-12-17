@@ -4,9 +4,13 @@ import { JkBrandLogo } from './JkBrandLogo';
 
 interface SplashScreenProps {
   onFinish: () => void;
+  appVersion?: string;
 }
 
-export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
+export const SplashScreen: React.FC<SplashScreenProps> = ({
+  onFinish,
+  appVersion = 'v2.0',
+}) => {
   const prefersReducedMotion = useReducedMotion();
   const [exiting, setExiting] = useState(false);
 
@@ -195,6 +199,23 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
           </span>
         </motion.div>
       </div>
+
+      {/* Bottom App Version Footer */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.45, delay: 0.35 }}
+        className="absolute bottom-6 inset-x-0 z-10 flex flex-col items-center gap-1 pb-safe"
+      >
+        <div className="inline-flex items-center gap-2 text-xs font-mono tabular-nums tracking-wider text-white/80">
+          <span>JK Sport TV</span>
+          <span aria-hidden="true" className="text-white/35">·</span>
+          <span className="text-cyan-300 font-semibold">{appVersion}</span>
+        </div>
+        <span className="text-[11px] text-white/45 tracking-wide">
+          Powered by Hotstar Pro Engine
+        </span>
+      </motion.div>
     </motion.div>
   );
 };

@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -27,14 +28,17 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HotstarHome } from './components/HotstarHome';
+import { HotstarLiveTvTab } from './components/HotstarLiveTvTab';
+import { HotstarSavedTab } from './components/HotstarSavedTab';
 import { JkBrandLogo } from './components/JkBrandLogo';
 import { LiveLineupOrganizer } from './components/LiveLineupOrganizer';
 import { LiveStreamTile } from './components/LiveStreamTile';
 import { MatchCard } from './components/MatchCard';
+import { PrivacyConsentModal } from './components/PrivacyConsentModal';
 import { type FrontStreamOption, SettingsPanel } from './components/SettingsPanel';
 import { SplashScreen } from './components/SplashScreen';
 import { SportIcon } from './components/SportIcon';
-import { SpotlightCarousel } from './components/SpotlightCarousel';
 import { StreamPlayerModal } from './components/StreamPlayerModal';
 import { TeamBadge } from './components/TeamBadge';
 import { TournamentGroup } from './components/TournamentGroup';
@@ -69,7 +73,10 @@ const PINNED_STREAMS_KEY = 'arena24_pinned_streams_v1';
 const SHOW_FRONT_HUD_KEY = 'arena24_show_front_hud_v1';
 const SETTINGS_STORAGE_KEY = 'jksport_settings_v1';
 const FAVORITES_STORAGE_KEY = 'jksport_favorites_v1';
+const FAVORITE_TV_STORAGE_KEY = 'jksport_fav_tv_v1';
 const REMINDERS_STORAGE_KEY = 'jksport_reminders_v1';
+const PRIVACY_ACCEPTED_KEY = 'jksport_privacy_accepted_v1';
+const APP_VERSION_LABEL = 'v2.0.0';
 
 const FRONT_STREAM_OPTIONS: Array<{ id: FrontStreamOption; label: string }> = [
   { id: 'off', label: 'Off' },
@@ -280,6 +287,14 @@ export default function App() {
   const [draggedTileId, setDraggedTileId] = useState<string | null>(null);
   const [lineupModalOpen, setLineupModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [privacyAccepted, setPrivacyAccepted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(PRIVACY_ACCEPTED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [privacyViewerOpen, setPrivacyViewerOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AppTab>('matches');
   const [scheduleFilter, setScheduleFilter] = useState<ScheduleFilter>('all');
@@ -321,6 +336,16 @@ export default function App() {
     try {
       const raw = localStorage.getItem(SAVED_STORAGE_KEY);
       return raw ? (JSON.parse(raw) as MatchItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [favoriteTvIds, setFavoriteTvIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(FAVORITE_TV_STORAGE_KEY);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
     } catch {
       return [];
     }
@@ -741,8 +766,27 @@ export default function App() {
   };
 
   const savedIds = useMemo(() => new Set(savedMatches.map((m) => m.id)), [savedMatches]);
+  const favoriteTvIdSet = useMemo(() => new Set(favoriteTvIds), [favoriteTvIds]);
+  const starredTvChannels = useMemo(
+    () => tvChannels.filter((c) => favoriteTvIdSet.has(c.id)),
+    [tvChannels, favoriteTvIdSet]
+  );
   const pinnedIdSet = useMemo(() => new Set(pinnedStreamIds), [pinnedStreamIds]);
   const reminderIdSet = useMemo(() => new Set(reminders.map((r) => r.matchId)), [reminders]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FAVORITE_TV_STORAGE_KEY, JSON.stringify(favoriteTvIds));
+    } catch {
+      // ignore storage errors
+    }
+  }, [favoriteTvIds]);
+
+  const toggleFavoriteTv = useCallback((channelId: string) => {
+    setFavoriteTvIds((prev) =>
+      prev.includes(channelId) ? prev.filter((id) => id !== channelId) : [channelId, ...prev]
+    );
+  }, []);
 
   const toggleSaveMatch = useCallback((match: MatchItem) => {
     setSavedMatches((prev) => {
@@ -1177,7 +1221,7 @@ export default function App() {
 
   return (
     <div
-      className={`relative h-[100dvh] overflow-hidden lg:h-auto lg:min-h-screen lg:overflow-visible bg-slate-100 text-slate-900 dark:bg-[#060913] dark:text-[#F3F5F8] flex flex-col transition-colors ${
+      className={`relative min-h-[100dvh] bg-slate-100 text-slate-900 dark:bg-[#060913] dark:text-[#F3F5F8] flex flex-col transition-colors ${
         settings.tvRemoteMode ? 'tv-remote-mode' : ''
       }`}
     >
@@ -1190,7 +1234,27 @@ export default function App() {
             'radial-gradient(620px circle at 0% 0%, rgba(0, 194, 255, 0.08), transparent 60%), radial-gradient(560px circle at 100% 0%, rgba(255, 36, 56, 0.06), transparent 55%), radial-gradient(680px circle at 90% 100%, rgba(0, 216, 96, 0.06), transparent 60%)',
         }}
       />
-      {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+      {showSplash && (
+        <SplashScreen
+          appVersion={APP_VERSION_LABEL}
+          onFinish={() => setShowSplash(false)}
+        />
+      )}
+      <PrivacyConsentModal
+        open={!showSplash && (!privacyAccepted || privacyViewerOpen)}
+        readOnly={privacyAccepted && privacyViewerOpen}
+        appVersion={APP_VERSION_LABEL}
+        onAccept={() => {
+          try {
+            localStorage.setItem(PRIVACY_ACCEPTED_KEY, '1');
+          } catch {
+            // ignore storage errors
+          }
+          setPrivacyAccepted(true);
+          setPrivacyViewerOpen(false);
+        }}
+        onClose={() => setPrivacyViewerOpen(false)}
+      />
       {/* Desktop 3D Native App Top Bar */}
       <header className="hidden lg:block sticky top-0 z-30 apk-bar-3d backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
@@ -1255,6 +1319,22 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setMobileSearchOpen((s) => !s)}
+              aria-label="Search matches or TV"
+              className="apk-btn-3d min-h-[42px] min-w-[42px] rounded-xl text-slate-800 dark:text-slate-100 flex items-center justify-center cursor-pointer"
+            >
+              {mobileSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              aria-label={theme === 'dark' ? 'Toggle light/dark theme' : 'Toggle dark theme'}
+              className="apk-btn-3d min-h-[42px] min-w-[42px] rounded-xl text-slate-800 dark:text-slate-100 flex items-center justify-center cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
               onClick={handleManualRefresh}
               className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -1263,11 +1343,59 @@ export default function App() {
             </button>
           </div>
         </div>
+        <AnimatePresence>
+          {mobileSearchOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="max-w-7xl mx-auto px-6 pb-3 overflow-hidden"
+            >
+              <div className="flex items-center gap-2 max-w-xl ml-auto">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search players, teams, tournaments, TV channels..."
+                    className="apk-well-3d w-full h-11 pl-10 pr-9 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-400"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                {settings.voiceSearchEnabled && (
+                  <button
+                    type="button"
+                    onClick={handleVoiceSearch}
+                    aria-label="Voice search"
+                    className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
+                      voiceListening
+                        ? 'apk-btn-emerald-3d text-slate-950 animate-pulse'
+                        : 'apk-btn-3d text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {voiceListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <div className="h-[2px] w-full jk-spectrum-line opacity-85" />
       </header>
 
       {/* Mobile Native 3D Android APK Top App Bar */}
-      <header className="lg:hidden shrink-0 z-30 apk-bar-3d backdrop-blur-md">
+      <header className="lg:hidden sticky top-0 z-30 apk-bar-3d backdrop-blur-md">
         <div className="px-3.5 h-15 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -1419,778 +1547,196 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Main Content (scrolls cleanly above bottom navigator on mobile) */}
+      {/* Main Content (native momentum scroll on mobile & desktop) */}
       <main
         ref={mainRef}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain lg:overflow-visible w-full max-w-7xl mx-auto px-4 lg:px-6 pt-4 pb-6 lg:pb-12"
+        className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-6 pt-4 pb-24 lg:pb-12"
       >
-        {/* TAB 1: MATCHES VIEW */}
+        {/* TAB 1: JIOHOTSTAR PRO HOME VIEW */}
         {activeTab === 'matches' && (
-          <div className="flex flex-col gap-5">
-            {/* Title + Controls Row */}
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-              <div>
-                <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white">
-                  {activeHeading}
-                </h1>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
-                    {totalLiveVisible}
-                  </span>{' '}
-                  live now · Showing {visibleSports.map((s) => s.label).join(', ')}
-                  {lastSyncedAt ? ` · Synced ${lastSyncedAt}` : ''}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <div className="hidden lg:flex items-center gap-1.5">
-                  <div className="relative w-64">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search matches, leagues..."
-                      className="apk-well-3d w-full h-11 pl-10 pr-8 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        aria-label="Clear search"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white p-1"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                  {settings.voiceSearchEnabled && (
-                    <button
-                      type="button"
-                      onClick={handleVoiceSearch}
-                      aria-label="Voice search"
-                      title="Voice search"
-                      className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center cursor-pointer ${
-                        voiceListening
-                          ? 'apk-btn-emerald-3d text-slate-950 animate-pulse'
-                          : 'apk-btn-3d text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      {voiceListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                  aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                  className="apk-btn-3d min-h-[44px] min-w-[44px] rounded-xl text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
-                >
-                  {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('settings')}
-                  className="apk-btn-3d min-h-[44px] px-3.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>Sports ({enabledSports.length})</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Enabled Sports Switcher Tabs */}
-            {visibleSports.length > 1 && (
-              <div
-                className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1"
-                role="tablist"
-                aria-label="Enabled sports"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedSport === 'all'}
-                  onClick={() => setSelectedSport('all')}
-                  className={`min-h-[42px] px-4 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                    selectedSport === 'all'
-                      ? 'apk-btn-emerald-3d text-slate-950'
-                      : 'apk-btn-3d text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  <Flame className="w-3.5 h-3.5" />
-                  <span>All Selected</span>
-                  <span className="font-mono tabular-nums opacity-80">{totalLiveVisible}</span>
-                </button>
-
-                {visibleSports.map((sport) => {
-                  const active = selectedSport === sport.id;
-                  return (
-                    <button
-                      key={sport.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setSelectedSport(sport.id)}
-                      className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'apk-btn-emerald-3d text-slate-950'
-                          : 'apk-btn-3d text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      <SportIcon sportId={sport.id} className="w-3.5 h-3.5" />
-                      <span>{sport.label}</span>
-                      {sport.liveCount > 0 && (
-                        <span className="font-mono tabular-nums opacity-80">{sport.liveCount}</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Schedule Date Tabs + Front Stream Quick Selector */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="apk-well-3d inline-flex items-center p-1 rounded-2xl overflow-x-auto no-scrollbar max-w-full">
-                {(
-                  [
-                    { id: 'all', label: 'All' },
-                    { id: 'live', label: 'Live Now' },
-                    { id: 'today', label: 'Today' },
-                    { id: 'tomorrow', label: 'Tomorrow' },
-                  ] as Array<{ id: ScheduleFilter; label: string }>
-                ).map((tab) => {
-                  const active = scheduleFilter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setScheduleFilter(tab.id)}
-                      className={`relative min-h-[38px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                        active
-                          ? 'text-slate-950 dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {active && (
-                        <motion.div
-                          layoutId="schedule-filter-pill"
-                          transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                          className="absolute inset-0 apk-btn-3d rounded-xl"
-                        />
-                      )}
-                      <span className="relative z-10">{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full py-0.5">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1 shrink-0">
-                  <MonitorPlay className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>Front Streams</span>
-                </span>
-                <div className="apk-well-3d inline-flex items-center p-1 rounded-2xl">
-                  {FRONT_STREAM_OPTIONS.map((opt) => {
-                    const active = frontStreamLimit === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setFrontStreamLimit(opt.id)}
-                        className={`relative min-h-[34px] px-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                          active
-                            ? 'text-slate-950'
-                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                        }`}
-                      >
-                        {active && (
-                          <motion.div
-                            layoutId="front-stream-pill"
-                            transition={{ type: 'spring', stiffness: 480, damping: 32 }}
-                            className="absolute inset-0 apk-btn-emerald-3d rounded-xl"
-                          />
-                        )}
-                        <span className="relative z-10">{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {frontLiveStreams.length === 0 && allCategoryLiveMatches.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setLineupModalOpen(true)}
-                    className="apk-btn-3d min-h-[42px] px-3 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <ListOrdered className="w-3.5 h-3.5 text-emerald-500" />
-                    <span>Live List ({allCategoryLiveMatches.length})</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Following Teams & Players Strip (when active matches found) */}
-            {followingMatches.length > 0 && (
-              <section aria-label="Following matches" className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-base font-bold tracking-wide text-slate-900 dark:text-slate-200 flex items-center gap-1.5">
-                    <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-                    <span>Following Now ({followingMatches.length})</span>
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('settings')}
-                    className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 cursor-pointer"
-                  >
-                    Manage Favorites
-                  </button>
-                </div>
-                <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
-                  {followingMatches.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => openMatchPlayer(m)}
-                      className="apk-card-3d rounded-xl px-3.5 py-2.5 min-w-[240px] max-w-[280px] shrink-0 text-left flex items-center justify-between gap-3 cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-mono font-bold text-emerald-600 dark:text-emerald-400 uppercase">
-                          {m.sportLabel} · {m.status === 'live' ? 'LIVE' : 'Upcoming'}
-                        </div>
-                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate mt-0.5">
-                          {m.title}
-                        </div>
-                      </div>
-                      <span className="font-mono font-bold text-xs text-slate-800 dark:text-slate-200 shrink-0">
-                        {m.homeScore}:{m.awayScore}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* AUTO-ADJUSTING FRONT MULTI-STREAM LIVE VIDEO GRID */}
-            {frontLiveStreams.length > 0 ? (
-              <section aria-label="Live Multi-Stream Wall" className="apk-stage-3d flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5">
+          <HotstarHome
+            visibleSports={visibleSports}
+            selectedSport={selectedSport}
+            onSelectSport={setSelectedSport}
+            scheduleFilter={scheduleFilter}
+            onSelectSchedule={setScheduleFilter}
+            totalLiveVisible={totalLiveVisible}
+            matches={matches}
+            filteredMatches={filteredMatches}
+            liveMatchesList={liveMatchesList}
+            suggestedMatches={suggestedMatches}
+            featuredEvents={visibleFeatured}
+            tvChannels={tvChannels}
+            savedIds={savedIds}
+            reminderIds={reminderIdSet}
+            favoriteNames={favoriteNames}
+            multiViewActiveCount={frontLiveStreams.length}
+            loadingMatches={loadingMatches}
+            matchesError={matchesError}
+            onOpenMatch={openMatchPlayer}
+            onOpenFeatured={openFeaturedPlayer}
+            onOpenTvChannel={openTvPlayer}
+            onGoToTvTab={() => setActiveTab('tv')}
+            onToggleSave={toggleSaveMatch}
+            onToggleReminder={toggleReminder}
+            onOpenMultiViewOrganizer={() => setLineupModalOpen(true)}
+            onRetry={() => loadMatches(selectedSport, enabledSports, true)}
+            tournamentCount={tournamentGroups.length}
+            heroAutoSlide={settings.heroAutoSlide}
+            multiViewWallSlot={
+              frontLiveStreams.length > 0 ? (
+                <section aria-label="Live Multi-Stream Wall" className="apk-stage-3d flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <h2 className="font-display text-xl font-bold tracking-wide text-slate-900 dark:text-white">
                       Live Multi-View ({frontLiveStreams.length} / {allCategoryLiveMatches.length} Live)
                     </h2>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={cycleLayoutPreset}
-                      className="apk-btn-3d min-h-[38px] px-3 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>{layoutLabel[settings.multiViewLayout]}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleToggleGlobalHud}
-                      className={`min-h-[38px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                        showFrontHud
-                          ? 'apk-btn-emerald-3d text-slate-950'
-                          : 'apk-btn-3d text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      {showFrontHud ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                      <span>{showFrontHud ? 'Scoreboard: On' : 'Scoreboard: Off'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setLineupModalOpen(true)}
-                      className="apk-btn-3d min-h-[38px] px-3 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <ListOrdered className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>Select &amp; Order ({allCategoryLiveMatches.length})</span>
-                    </button>
-
-                    {pinnedStreamIds.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setPinnedStreamIds([])}
-                        className="apk-btn-3d min-h-[38px] px-3 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                        onClick={cycleLayoutPreset}
+                        className="apk-btn-3d min-h-[38px] px-3 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 cursor-pointer"
                       >
-                        Auto Order
+                        <LayoutGrid className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>{layoutLabel[settings.multiViewLayout]}</span>
                       </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className={`grid gap-3.5 ${frontGridClass}`}>
-                  {frontLiveStreams.map((match, idx) => (
-                    <LiveStreamTile
-                      key={match.id}
-                      match={match}
-                      slotIndex={idx}
-                      totalSlots={frontLiveStreams.length}
-                      isUnmuted={unmutedStreamId === match.id}
-                      showHud={tileHudOverrides[match.id] ?? showFrontHud}
-                      autoFailover={settings.autoFailover}
-                      dataSaver={settings.dataSaver}
-                      audioOnly={settings.audioOnly}
-                      isMasterPrimary={
-                        settings.multiViewLayout === 'master' && idx === 0 && frontLiveStreams.length > 1
-                      }
-                      showPromoteMaster={
-                        settings.multiViewLayout === 'master' && frontLiveStreams.length > 1
-                      }
-                      onToggleTileHud={handleToggleTileHud}
-                      onRequestUnmute={handleRequestUnmute}
-                      onExpand={openMatchPlayer}
-                      onMoveToSlot={handleMoveToSlot}
-                      onTileDragStart={(id) => setDraggedTileId(id)}
-                      onTileDropOn={(targetIdx) => {
-                        if (draggedTileId) {
-                          handleMoveToSlot(draggedTileId, targetIdx);
-                        }
-                        setDraggedTileId(null);
-                      }}
-                      isDropTarget={Boolean(draggedTileId && draggedTileId !== match.id)}
-                      isPinned={pinnedIdSet.has(match.id)}
-                      onUnpin={(id) =>
-                        setPinnedStreamIds((prev) => prev.filter((item) => item !== id))
-                      }
-                      compact={frontLiveStreams.length >= 3}
-                    />
-                  ))}
-                </div>
-              </section>
-            ) : (
-              spotlightMatches.length > 0 &&
-              scheduleFilter !== 'tomorrow' && (
-                <SpotlightCarousel matches={spotlightMatches} onWatch={openMatchPlayer} />
-              )
-            )}
-
-            {/* Featured Broadcast Feeds */}
-            {visibleFeatured.length > 0 && scheduleFilter !== 'tomorrow' && (
-              <section aria-label="Featured streams" className="flex flex-col gap-2.5">
-                <h2 className="font-display text-lg font-bold tracking-wide text-slate-900 dark:text-slate-200">
-                  Featured Event Feeds
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {visibleFeatured.slice(0, 6).map((ev, idx) => (
-                    <motion.div
-                      key={`${ev.id}-${idx}`}
-                      whileHover={{ y: -2 }}
-                      whileTap={{ scale: 0.985 }}
-                      transition={{ type: 'spring', stiffness: 440, damping: 28 }}
-                      className="apk-card-3d rounded-2xl p-3.5 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {ev.category} · {ev.timeLabel}
-                        </div>
-                        <div className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white truncate">
-                          {ev.title}
-                        </div>
-                      </div>
                       <button
                         type="button"
-                        onClick={() => openFeaturedPlayer(ev)}
-                        className="apk-btn-emerald-3d min-h-[42px] px-3.5 rounded-xl text-slate-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                        onClick={handleToggleGlobalHud}
+                        className={`min-h-[38px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                          showFrontHud
+                            ? 'apk-btn-emerald-3d text-slate-950'
+                            : 'apk-btn-3d text-slate-700 dark:text-slate-200'
+                        }`}
                       >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Watch</span>
+                        {showFrontHud ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        <span>{showFrontHud ? 'Scoreboard: On' : 'Scoreboard: Off'}</span>
                       </button>
-                    </motion.div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Error State */}
-            {matchesError && (
-              <div className="apk-card-3d border-rose-500/30 rounded-2xl p-6 text-center flex flex-col items-center gap-3">
-                <p className="text-sm text-rose-600 dark:text-rose-300">{matchesError}</p>
-                <button
-                  type="button"
-                  onClick={() => loadMatches(selectedSport, enabledSports, true)}
-                  className="apk-btn-emerald-3d min-h-[44px] px-5 rounded-xl text-slate-950 text-sm font-bold cursor-pointer"
-                >
-                  Retry Feed
-                </button>
-              </div>
-            )}
-
-            {/* Smart Search Quick Suggestions (live tournaments, teams & favorites) */}
-            {smartSearchPills.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-                <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0">
-                  <Sparkles className="w-3 h-3 text-emerald-500" />
-                  <span>Quick Picks</span>
-                </span>
-                {smartSearchPills.map((term) => {
-                  const active = searchQuery.toLowerCase() === term.toLowerCase();
-                  return (
-                    <button
-                      key={term}
-                      type="button"
-                      onClick={() => setSearchQuery(active ? '' : term)}
-                      className={`min-h-[32px] px-3 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'apk-btn-emerald-3d text-slate-950'
-                          : 'apk-btn-3d text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      {term}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Pro Suggested Matches Strip (Before Match Schedule List) */}
-            {suggestedMatches.length > 0 && (
-              <section aria-label="Suggested matches for you" className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-display text-lg font-bold tracking-wide text-slate-900 dark:text-white flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-emerald-500" />
-                    <span>Suggested For You</span>
-                  </h2>
-                  <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
-                    Top {suggestedMatches.length} Pro Picks
-                  </span>
-                </div>
-
-                <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1">
-                  {suggestedMatches.map(({ match: m, reason }) => {
-                    const isLive = m.status === 'live';
-                    return (
-                      <div
-                        key={`sug-${m.id}`}
-                        className="apk-card-3d rounded-2xl p-3.5 min-w-[265px] max-w-[295px] shrink-0 flex flex-col justify-between gap-2.5"
+                      <button
+                        type="button"
+                        onClick={() => setFrontStreamLimit('off')}
+                        className="apk-btn-3d min-h-[38px] px-3 rounded-xl text-xs font-bold text-rose-400 cursor-pointer"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
-                            <Sparkles className="w-2.5 h-2.5" />
-                            <span>{reason}</span>
-                          </span>
-                          <span
-                            className={`text-[10px] font-mono font-bold flex items-center gap-1 ${
-                              isLive ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            {isLive && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                            )}
-                            <span>{m.clockLabel || m.sportLabel}</span>
-                          </span>
-                        </div>
-
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {m.sportLabel} · {m.tournament}
-                        </div>
-
-                        <div className="flex flex-col gap-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <TeamBadge name={m.homeName} logoUrl={m.homeLogo} size="sm" />
-                              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                {m.homeName}
-                              </span>
-                            </div>
-                            <span className="font-mono font-bold text-xs text-slate-900 dark:text-emerald-400 shrink-0">
-                              {m.homeScore}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <TeamBadge name={m.awayName} logoUrl={m.awayLogo} size="sm" />
-                              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                {m.awayName}
-                              </span>
-                            </div>
-                            <span className="font-mono font-bold text-xs text-slate-900 dark:text-emerald-400 shrink-0">
-                              {m.awayScore}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleFavoriteName(m.homeName)}
-                            className="apk-btn-3d min-h-[34px] px-2.5 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
-                          >
-                            <Star
-                              className={`w-3 h-3 ${
-                                matchesFavoriteQuery(m, favoriteNames)
-                                  ? 'fill-amber-400 text-amber-400'
-                                  : 'text-slate-400'
-                              }`}
-                            />
-                            <span>Follow</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openMatchPlayer(m)}
-                            className="apk-btn-emerald-3d min-h-[34px] px-3.5 rounded-xl text-slate-950 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Play className="w-3 h-3 fill-current" />
-                            <span>Watch</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* Schedule Section Header */}
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <h2 className="font-display text-lg font-bold tracking-wide text-slate-900 dark:text-slate-200">
-                Match Schedule &amp; Live Scores
-              </h2>
-              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                {tournamentGroups.length} tournaments · {filteredMatches.length} matches
-              </span>
-            </div>
-
-            {/* Tournament-Wise Grouped Compact Match Rows */}
-            {loadingMatches && matches.length === 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-44 rounded-2xl apk-card-3d animate-pulse p-4 flex flex-col justify-between"
-                  >
-                    <div className="h-4 w-1/2 bg-slate-200 dark:bg-white/10 rounded" />
-                    <div className="h-12 w-full bg-slate-200 dark:bg-white/10 rounded" />
-                    <div className="h-12 w-full bg-slate-200 dark:bg-white/10 rounded" />
-                  </div>
-                ))}
-              </div>
-            ) : tournamentGroups.length === 0 && !matchesError ? (
-              <div className="apk-card-3d rounded-2xl p-10 text-center flex flex-col items-center gap-3">
-                <p className="text-base font-semibold text-slate-900 dark:text-white">
-                  No matches match your filter
-                </p>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  Try switching to All dates or enabling more sports in Settings.
-                </p>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScheduleFilter('all');
-                      setSearchQuery('');
-                    }}
-                    className="apk-btn-3d min-h-[44px] px-4 rounded-xl text-slate-800 dark:text-slate-100 text-sm font-bold cursor-pointer"
-                  >
-                    Show All Dates
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('settings')}
-                    className="apk-btn-emerald-3d min-h-[44px] px-4 rounded-xl text-slate-950 text-sm font-bold cursor-pointer"
-                  >
-                    Open Settings
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-                {tournamentGroups.map((group) => (
-                  <TournamentGroup
-                    key={`${group.sportId}-${group.tournament}`}
-                    tournament={group.tournament}
-                    sportId={group.sportId}
-                    sportLabel={group.sportLabel}
-                    matches={group.matches}
-                    savedIds={savedIds}
-                    pinnedIds={pinnedIdSet}
-                    reminderIds={reminderIdSet}
-                    remindersEnabled={settings.remindersEnabled}
-                    favoriteNames={favoriteNames}
-                    slotNumberMap={frontSlotNumberMap}
-                    onToggleSave={toggleSaveMatch}
-                    onTogglePin={togglePinMatch}
-                    onToggleReminder={toggleReminder}
-                    onWatch={openMatchPlayer}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 2: LIVE TV */}
-        {activeTab === 'tv' && (
-          <div className="flex flex-col gap-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div>
-                <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white">
-                  Live Sports &amp; Global TV
-                </h1>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  {filteredTv.length} channels available · Ad-free direct player
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="hidden lg:flex items-center gap-1.5">
-                  <div className="relative w-64">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search channels..."
-                      className="apk-well-3d w-full h-11 pl-10 pr-8 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
-                    />
-                  </div>
-                  {settings.voiceSearchEnabled && (
-                    <button
-                      type="button"
-                      onClick={handleVoiceSearch}
-                      aria-label="Voice search channels"
-                      className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center cursor-pointer ${
-                        voiceListening
-                          ? 'apk-btn-emerald-3d text-slate-950 animate-pulse'
-                          : 'apk-btn-3d text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      {voiceListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                    </button>
-                  )}
-                </div>
-
-                <select
-                  aria-label="Filter TV channels by country"
-                  value={selectedCountry}
-                  onChange={(e) => setSelectedCountry(e.target.value)}
-                  className="apk-btn-3d h-11 px-3.5 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
-                >
-                  <option value="">All Countries</option>
-                  {tvCountries.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {tvError && !loadingTv && tvChannels.length === 0 && (
-              <div className="apk-card-3d border-rose-500/30 rounded-2xl p-6 text-center flex flex-col items-center gap-3">
-                <p className="text-sm text-rose-600 dark:text-rose-300">{tvError}</p>
-                <button
-                  type="button"
-                  onClick={() => loadTvChannels(true)}
-                  className="apk-btn-emerald-3d min-h-[44px] px-5 rounded-xl text-slate-950 text-sm font-bold cursor-pointer"
-                >
-                  Retry Channels
-                </button>
-              </div>
-            )}
-
-            {loadingTv && tvChannels.length === 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                {Array.from({ length: 8 }).map((_, i) => (
-                  <div key={i} className="h-28 rounded-2xl apk-card-3d animate-pulse" />
-                ))}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                {filteredTv.map((ch) => (
-                  <motion.div
-                    key={ch.id}
-                    whileHover={{ y: -3 }}
-                    whileTap={{ scale: 0.985 }}
-                    transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                    className="apk-card-3d rounded-2xl p-4 flex flex-col justify-between gap-4"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <TeamBadge name={ch.name} logoUrl={ch.image} size="lg" />
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                          {ch.name}
-                        </h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {ch.country} · {ch.category}
-                        </p>
-                      </div>
+                        Close Multi-View
+                      </button>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => openTvPlayer(ch)}
-                      className="apk-btn-emerald-3d min-h-[44px] w-full rounded-xl text-slate-950 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Play className="w-4 h-4 fill-current" />
-                      <span>Watch Channel</span>
-                    </button>
-                  </motion.div>
-                ))}
-              </div>
-            )}
-          </div>
+                  </div>
+                  <div className={`grid gap-3.5 ${frontGridClass}`}>
+                    {frontLiveStreams.map((match, idx) => (
+                      <LiveStreamTile
+                        key={match.id}
+                        match={match}
+                        slotIndex={idx}
+                        totalSlots={frontLiveStreams.length}
+                        isUnmuted={unmutedStreamId === match.id}
+                        showHud={tileHudOverrides[match.id] ?? showFrontHud}
+                        autoFailover={settings.autoFailover}
+                        dataSaver={settings.dataSaver}
+                        audioOnly={settings.audioOnly}
+                        isMasterPrimary={
+                          settings.multiViewLayout === 'master' && idx === 0 && frontLiveStreams.length > 1
+                        }
+                        showPromoteMaster={
+                          settings.multiViewLayout === 'master' && frontLiveStreams.length > 1
+                        }
+                        onToggleTileHud={handleToggleTileHud}
+                        onRequestUnmute={handleRequestUnmute}
+                        onExpand={openMatchPlayer}
+                        onMoveToSlot={handleMoveToSlot}
+                        onTileDragStart={(id) => setDraggedTileId(id)}
+                        onTileDropOn={(targetIdx) => {
+                          if (draggedTileId) {
+                            handleMoveToSlot(draggedTileId, targetIdx);
+                          }
+                          setDraggedTileId(null);
+                        }}
+                        isDropTarget={Boolean(draggedTileId && draggedTileId !== match.id)}
+                        isPinned={pinnedIdSet.has(match.id)}
+                        onUnpin={(id) =>
+                          setPinnedStreamIds((prev) => prev.filter((item) => item !== id))
+                        }
+                        compact={frontLiveStreams.length >= 3}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : undefined
+            }
+            tournamentScheduleSlot={
+              tournamentGroups.length === 0 ? (
+                <div className="apk-card-3d rounded-2xl p-8 text-center text-sm text-slate-400">
+                  No matches match your current filter.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                  {tournamentGroups.map((group) => (
+                    <TournamentGroup
+                      key={`${group.sportId}-${group.tournament}`}
+                      tournament={group.tournament}
+                      sportId={group.sportId}
+                      sportLabel={group.sportLabel}
+                      matches={group.matches}
+                      savedIds={savedIds}
+                      pinnedIds={pinnedIdSet}
+                      reminderIds={reminderIdSet}
+                      remindersEnabled={settings.remindersEnabled}
+                      favoriteNames={favoriteNames}
+                      slotNumberMap={frontSlotNumberMap}
+                      onToggleSave={toggleSaveMatch}
+                      onTogglePin={togglePinMatch}
+                      onToggleReminder={toggleReminder}
+                      onWatch={openMatchPlayer}
+                    />
+                  ))}
+                </div>
+              )
+            }
+          />
         )}
 
-        {/* TAB 3: SAVED MATCHES */}
-        {activeTab === 'saved' && (
-          <div className="flex flex-col gap-5">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white">
-                  Saved Matches
-                </h1>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  Pinned matches stored locally on your device for instant 1-tap playback
-                </p>
-              </div>
-              {savedMatches.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSavedMatches([])}
-                  className="apk-btn-3d min-h-[40px] px-3.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
-                >
-                  Clear All
-                </button>
-              )}
-            </div>
+        {/* TAB 2: JIOHOTSTAR LIVE TV */}
+        {activeTab === 'tv' && (
+          <HotstarLiveTvTab
+            tvChannels={tvChannels}
+            filteredTv={filteredTv}
+            tvCountries={tvCountries}
+            selectedCountry={selectedCountry}
+            onSelectCountry={setSelectedCountry}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            voiceSearchEnabled={settings.voiceSearchEnabled}
+            voiceListening={voiceListening}
+            onVoiceSearch={handleVoiceSearch}
+            favoriteTvIds={favoriteTvIdSet}
+            onToggleFavoriteTv={toggleFavoriteTv}
+            loadingTv={loadingTv}
+            tvError={tvError}
+            onRetry={() => loadTvChannels(true)}
+            onOpenChannel={openTvPlayer}
+          />
+        )}
 
-            {savedMatches.length === 0 ? (
-              <div className="apk-card-3d rounded-2xl p-10 text-center">
-                <p className="text-base font-semibold text-slate-900 dark:text-white">
-                  No saved matches yet
-                </p>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                  Tap the bookmark button on any match row to pin it here.
-                </p>
-              </div>
-            ) : (
-              <div className="apk-card-3d rounded-2xl divide-y divide-slate-100 dark:divide-white/[0.06] overflow-hidden">
-                {savedMatches.map((match) => (
-                  <MatchCard
-                    key={match.id}
-                    match={match}
-                    isSaved
-                    isPinnedToGrid={pinnedIdSet.has(match.id)}
-                    isReminded={reminderIdSet.has(match.id)}
-                    remindersEnabled={settings.remindersEnabled}
-                    favoriteNames={favoriteNames}
-                    onToggleSave={toggleSaveMatch}
-                    onTogglePin={togglePinMatch}
-                    onToggleReminder={toggleReminder}
-                    onWatch={openMatchPlayer}
-                    compact
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+        {/* TAB 3: JIOHOTSTAR SAVED / MY SPACE */}
+        {activeTab === 'saved' && (
+          <HotstarSavedTab
+            savedMatches={savedMatches}
+            favoriteNames={favoriteNames}
+            reminders={reminders}
+            starredChannels={starredTvChannels}
+            pinnedIdSet={pinnedIdSet}
+            reminderIdSet={reminderIdSet}
+            remindersEnabled={settings.remindersEnabled}
+            allMatches={allEnabledMatches.length > 0 ? allEnabledMatches : matches}
+            onClearSavedMatches={() => setSavedMatches([])}
+            onToggleSaveMatch={toggleSaveMatch}
+            onTogglePinMatch={togglePinMatch}
+            onToggleReminder={toggleReminder}
+            onRemoveReminder={(id) => setReminders((prev) => prev.filter((r) => r.matchId !== id))}
+            onToggleFavoriteName={handleToggleFavoriteName}
+            onToggleFavoriteTv={toggleFavoriteTv}
+            onWatchMatch={openMatchPlayer}
+            onWatchChannel={openTvPlayer}
+            onBrowseMatches={() => setActiveTab('matches')}
+          />
         )}
 
         {/* TAB 4: SETTINGS */}
@@ -2239,6 +1785,8 @@ export default function App() {
             }
             onClearReminders={() => setReminders([])}
             onEnableBrowserNotifications={handleEnableBrowserNotifications}
+            appVersion={APP_VERSION_LABEL}
+            onOpenPrivacyPolicy={() => setPrivacyViewerOpen(true)}
           />
         )}
       </main>
@@ -2246,7 +1794,7 @@ export default function App() {
       {/* Mobile Solid Anchored 3D Android APK Bottom Navigation Bar */}
       <nav
         aria-label="Primary mobile navigation"
-        className="lg:hidden shrink-0 z-40 apk-bar-3d border-t border-slate-200 dark:border-white/[0.08] px-2 pt-1.5 pb-safe grid grid-cols-4 items-center gap-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 apk-bar-3d border-t border-slate-200 dark:border-white/[0.08] px-2 pt-1.5 pb-safe grid grid-cols-4 items-center gap-1"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
@@ -2299,7 +1847,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Slide-Out Native 3D Android APK Menu Drawer */}
+      {/* Slide-Out JioHotstar Pro Side Menu Drawer */}
       <AnimatePresence>
         {drawerOpen && (
           <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="JK Sport TV Menu">
@@ -2308,41 +1856,70 @@ export default function App() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setDrawerOpen(false)}
-              className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+              className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             />
             <motion.aside
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
+              drag="x"
+              dragConstraints={{ left: -280, right: 0 }}
+              dragElastic={0.1}
+              onDragEnd={(_, info) => {
+                if (info.offset.x < -70 || info.velocity.x < -300) {
+                  setDrawerOpen(false);
+                }
+              }}
               transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-              className="relative z-10 w-[84vw] max-w-[320px] h-full apk-card-3d rounded-r-3xl p-4 flex flex-col justify-between gap-4 overflow-y-auto"
+              className="relative z-10 w-[85vw] max-w-[330px] h-full bg-white dark:bg-gradient-to-b dark:from-[#0D1528] dark:via-[#080E1E] dark:to-[#060913] border-r border-slate-200 dark:border-cyan-400/20 rounded-r-3xl flex flex-col justify-between overflow-hidden shadow-2xl"
             >
-              <div className="flex flex-col gap-5">
-                <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-white/[0.08]">
-                  <div className="flex items-center gap-2.5">
-                    <JkBrandLogo withFrame className="w-10 h-10 shrink-0" />
-                    <div>
-                      <div className="font-display text-xl font-bold leading-none text-slate-950 dark:text-white">
-                        JK Sport TV
-                      </div>
-                      <div className="text-[11px] font-mono text-sky-600 dark:text-cyan-400 font-semibold mt-0.5">
-                        {allCategoryLiveMatches.length} Live Matches
+              <div className="h-[3px] w-full jk-spectrum-line shrink-0" />
+
+              <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-5">
+                {/* Hotstar Pro Brand Hero Card */}
+                <div className="rounded-2xl border border-slate-200 dark:border-cyan-400/20 bg-slate-50 dark:bg-gradient-to-br dark:from-[#12203E] dark:to-[#070B17] p-3.5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <JkBrandLogo withFrame className="w-10 h-10 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-display text-xl font-bold leading-none text-slate-950 dark:text-white truncate">
+                          JK Sport TV
+                        </div>
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-sky-600 dark:text-cyan-400 font-bold mt-1">
+                          Hotstar Pro Edition
+                        </div>
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setDrawerOpen(false)}
+                      aria-label="Close menu"
+                      className="apk-btn-3d min-h-[38px] min-w-[38px] rounded-xl text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerOpen(false)}
-                    aria-label="Close menu"
-                    className="apk-btn-3d min-h-[40px] min-w-[40px] rounded-xl text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+
+                  <div className="flex items-center gap-2 text-[11px] font-mono font-bold">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF2438]/15 border border-[#FF2438]/30 px-2.5 py-1 text-[#E11D48] dark:text-[#FF4D5E]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#FF2438] animate-pulse" />
+                      {allCategoryLiveMatches.length} Live
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 px-2.5 py-1 text-sky-700 dark:text-cyan-300">
+                      <Tv className="w-3 h-3" />
+                      {tvChannels.length} TV
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-amber-400/15 border border-amber-400/30 px-2.5 py-1 text-amber-700 dark:text-amber-300">
+                      <Bookmark className="w-3 h-3" />
+                      {savedMatches.length}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="flex flex-col gap-2">
-                  <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400 px-1">
-                    App Sections
+                {/* Primary Destinations */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-slate-400 px-1 mb-0.5">
+                    Browse
                   </div>
                   {navItems.map((item) => {
                     const active = activeTab === item.id;
@@ -2355,18 +1932,21 @@ export default function App() {
                           setActiveTab(item.id);
                           setDrawerOpen(false);
                         }}
-                        className={`min-h-[46px] px-3.5 rounded-xl text-sm font-bold flex items-center justify-between cursor-pointer ${
+                        className={`min-h-[44px] px-3.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between cursor-pointer ${
                           active
                             ? 'apk-btn-emerald-3d text-slate-950'
                             : 'apk-btn-3d text-slate-700 dark:text-slate-200'
                         }`}
                       >
                         <span className="flex items-center gap-2.5">
-                          <IconComp className="w-4 h-4" />
+                          <IconComp className={`w-4 h-4 ${active ? 'text-slate-950' : 'text-cyan-400'}`} />
                           <span>{item.label}</span>
                         </span>
                         {item.id === 'matches' && (
                           <span className="font-mono text-xs">{totalLiveVisible}</span>
+                        )}
+                        {item.id === 'tv' && tvChannels.length > 0 && (
+                          <span className="font-mono text-xs">{tvChannels.length}</span>
                         )}
                         {item.id === 'saved' && savedMatches.length > 0 && (
                           <span className="font-mono text-xs">{savedMatches.length}</span>
@@ -2376,9 +1956,54 @@ export default function App() {
                   })}
                 </div>
 
+                {/* Quick Sports Categories Jump */}
                 <div className="flex flex-col gap-2">
-                  <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400 px-1">
-                    Quick APK Tools
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-slate-400 px-1">
+                    Sports Categories
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSport('all');
+                        setActiveTab('matches');
+                        setDrawerOpen(false);
+                      }}
+                      className={`min-h-[34px] px-3 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                        selectedSport === 'all' && activeTab === 'matches'
+                          ? 'apk-btn-emerald-3d text-slate-950'
+                          : 'apk-btn-3d text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Flame className="w-3 h-3" />
+                      <span>All</span>
+                    </button>
+                    {visibleSports.map((sp) => (
+                      <button
+                        key={`drawer-sp-${sp.id}`}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSport(sp.id);
+                          setActiveTab('matches');
+                          setDrawerOpen(false);
+                        }}
+                        className={`min-h-[34px] px-3 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                          selectedSport === sp.id && activeTab === 'matches'
+                            ? 'apk-btn-emerald-3d text-slate-950'
+                            : 'apk-btn-3d text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <SportIcon sportId={sp.id} className="w-3 h-3" />
+                        <span>{sp.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quick Pro Controls */}
+                <div className="flex flex-col gap-2">
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-slate-400 px-1">
+                    Quick Controls
                   </div>
                   <button
                     type="button"
@@ -2386,19 +2011,35 @@ export default function App() {
                       setDrawerOpen(false);
                       setLineupModalOpen(true);
                     }}
-                    className="apk-btn-3d min-h-[44px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between cursor-pointer"
+                    className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between cursor-pointer"
                   >
                     <span className="flex items-center gap-2">
-                      <ListOrdered className="w-4 h-4 text-emerald-500" />
+                      <ListOrdered className="w-4 h-4 text-cyan-400" />
                       <span>Select &amp; Order Live</span>
                     </span>
-                    <span className="font-mono">{allCategoryLiveMatches.length}</span>
+                    <span className="font-mono text-cyan-400">{allCategoryLiveMatches.length}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => updateSetting('heroAutoSlide', !settings.heroAutoSlide)}
+                    className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
+                      settings.heroAutoSlide
+                        ? 'apk-btn-emerald-3d text-slate-950'
+                        : 'apk-btn-3d text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4" />
+                      <span>Hero Auto-Slide</span>
+                    </span>
+                    <span className="font-mono">{settings.heroAutoSlide ? 'ON' : 'OFF'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleToggleGlobalHud}
-                    className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
+                    className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
                       showFrontHud
                         ? 'apk-btn-emerald-3d text-slate-950'
                         : 'apk-btn-3d text-slate-700 dark:text-slate-200'
@@ -2414,7 +2055,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => updateSetting('dataSaver', !settings.dataSaver)}
-                    className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
+                    className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
                       settings.dataSaver
                         ? 'apk-btn-emerald-3d text-slate-950'
                         : 'apk-btn-3d text-slate-700 dark:text-slate-200'
@@ -2430,7 +2071,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => updateSetting('audioOnly', !settings.audioOnly)}
-                    className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
+                    className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
                       settings.audioOnly
                         ? 'apk-btn-emerald-3d text-slate-950'
                         : 'apk-btn-3d text-slate-700 dark:text-slate-200'
@@ -2446,7 +2087,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => updateSetting('tvRemoteMode', !settings.tvRemoteMode)}
-                    className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
+                    className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer ${
                       settings.tvRemoteMode
                         ? 'apk-btn-emerald-3d text-slate-950'
                         : 'apk-btn-3d text-slate-700 dark:text-slate-200'
@@ -2462,10 +2103,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                    className="apk-btn-3d min-h-[44px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between cursor-pointer"
+                    className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between cursor-pointer"
                   >
                     <span className="flex items-center gap-2">
-                      {theme === 'dark' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                      {theme === 'dark' ? <Moon className="w-4 h-4 text-cyan-400" /> : <Sun className="w-4 h-4 text-amber-500" />}
                       <span>Display Theme</span>
                     </span>
                     <span className="font-mono uppercase">{theme}</span>
@@ -2473,9 +2114,20 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] flex flex-col gap-2">
-                <div className="text-[11px] text-center text-slate-500 dark:text-slate-400">
-                  JK Sport TV · Kotlin Native &amp; Live Engine
+              <div className="p-3.5 border-t border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#050811] flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setPrivacyViewerOpen(true);
+                  }}
+                  className="apk-btn-3d min-h-[40px] px-3 rounded-xl text-xs font-bold text-slate-800 dark:text-cyan-300 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                  <span>Privacy Policy &amp; Terms</span>
+                </button>
+                <div className="text-[11px] text-center text-slate-500 dark:text-slate-400 font-medium tabular-nums">
+                  JK Sport TV {APP_VERSION_LABEL} · Hotstar Pro Engine
                 </div>
               </div>
             </motion.aside>

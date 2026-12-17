@@ -6,6 +6,7 @@ import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,9 +28,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,15 +48,18 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsTennis
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -61,11 +68,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -76,11 +86,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -108,6 +121,8 @@ import com.jksporttv.nativeapp.model.SportCategory
 import com.jksporttv.nativeapp.model.TvChannel
 import com.jksporttv.nativeapp.model.VideoQualityPreset
 import com.jksporttv.nativeapp.notifications.NativeActions
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -151,11 +166,29 @@ fun JKSportAppRoot(
     val activeMatchDetail by viewModel.activeMatchDetail.collectAsState()
     val loadingDetail by viewModel.loadingDetail.collectAsState()
     val lastSyncLabel by viewModel.lastSyncLabel.collectAsState()
+    val privacyAccepted by viewModel.privacyAccepted.collectAsState()
     var showSplash by rememberSaveable { mutableStateOf(true) }
+    var showPrivacyViewer by rememberSaveable { mutableStateOf(false) }
+    var homeSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var showMultiViewBar by rememberSaveable { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
 
     JKSportTheme(darkTheme = settings.darkTheme) {
         if (showSplash) {
             JkSplashScreen(onFinished = { showSplash = false })
+            return@JKSportTheme
+        }
+
+        if (!privacyAccepted || showPrivacyViewer) {
+            JkPrivacyConsentOverlay(
+                readOnly = privacyAccepted && showPrivacyViewer,
+                onAccept = {
+                    viewModel.acceptPrivacyPolicy()
+                    showPrivacyViewer = false
+                },
+                onClose = { showPrivacyViewer = false }
+            )
             return@JKSportTheme
         }
 
@@ -188,36 +221,96 @@ fun JKSportAppRoot(
             return@JKSportTheme
         }
 
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            topBar = {
-                Column {
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        title = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                JkPlayTriangleLogo(
-                                    modifier = Modifier.size(36.dp),
-                                    showFrame = true
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text("JK Sport TV", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                    val liveTotal = matches.count { it.status == MatchStatus.LIVE }
-                                    Text(
-                                        text = if (lastSyncLabel.isNotBlank()) "$liveTotal Live · Synced $lastSyncLabel" else "$liveTotal Live Now",
-                                        color = BrandCyan,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                JkHotstarNavigationDrawer(
+                    activeTab = activeTab,
+                    selectedSport = selectedSport,
+                    enabledSports = sports.filter { enabledSports.contains(it.id) },
+                    liveCount = matches.count { it.status == MatchStatus.LIVE },
+                    tvCount = tvChannels.size,
+                    savedCount = savedIds.size,
+                    settings = settings,
+                    showMultiViewBar = showMultiViewBar,
+                    onClose = { drawerScope.launch { drawerState.close() } },
+                    onSelectTab = { tab ->
+                        viewModel.setActiveTab(tab)
+                        drawerScope.launch { drawerState.close() }
+                    },
+                    onSelectSport = { sp ->
+                        viewModel.setSelectedSport(sp)
+                        viewModel.setActiveTab(AppTab.MATCHES)
+                        drawerScope.launch { drawerState.close() }
+                    },
+                    onToggleMultiViewBar = {
+                        showMultiViewBar = !showMultiViewBar
+                        viewModel.setActiveTab(AppTab.MATCHES)
+                        drawerScope.launch { drawerState.close() }
+                    },
+                    onOpenPrivacyPolicy = {
+                        drawerScope.launch { drawerState.close() }
+                        showPrivacyViewer = true
+                    },
+                    onUpdateSettings = viewModel::updateSettings
+                )
+            }
+        ) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                topBar = {
+                    Column {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            navigationIcon = {
+                                IconButton(onClick = { drawerScope.launch { drawerState.open() } }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Menu,
+                                        contentDescription = "Open menu",
+                                        tint = BrandCyan
+                                    )
+                                }
+                            },
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    JkPlayTriangleLogo(
+                                        modifier = Modifier.size(34.dp),
+                                        showFrame = true
+                                    )
+                                    Spacer(modifier = Modifier.width(9.dp))
+                                    Column {
+                                        Text("JK Sport TV", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                        val liveTotal = matches.count { it.status == MatchStatus.LIVE }
+                                        Text(
+                                            text = if (lastSyncLabel.isNotBlank()) "$liveTotal Live · Synced $lastSyncLabel" else "$liveTotal Live Now",
+                                            color = BrandCyan,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            },
+                        actions = {
+                            if (activeTab == AppTab.MATCHES) {
+                                IconButton(onClick = { homeSearchOpen = !homeSearchOpen }) {
+                                    Icon(
+                                        imageVector = if (homeSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                        contentDescription = "Search matches",
+                                        tint = if (homeSearchOpen || searchQuery.isNotBlank()) BrandCyan else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                IconButton(onClick = { showMultiViewBar = !showMultiViewBar }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GridView,
+                                        contentDescription = "Multi-View Wall",
+                                        tint = if (showMultiViewBar || settings.multiViewLimit > 0) BrandCyan else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
-                        },
-                        actions = {
                             IconButton(onClick = {
                                 when (activeTab) {
                                     AppTab.TV -> viewModel.refreshTvChannels()
@@ -241,6 +334,33 @@ fun JKSportAppRoot(
                                 )
                             )
                     )
+                    AnimatedVisibility(visible = activeTab == AppTab.MATCHES && homeSearchOpen) {
+                        val launchTopVoiceSearch = rememberVoiceInputLauncher(viewModel::setSearchQuery)
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = viewModel::setSearchQuery,
+                            singleLine = true,
+                            placeholder = { Text("Search matches, teams, tournaments...", fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                                        }
+                                    }
+                                    IconButton(onClick = launchTopVoiceSearch) {
+                                        Icon(Icons.Rounded.Mic, contentDescription = "Voice Search", tint = BrandCyan)
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             },
             bottomBar = {
@@ -358,6 +478,7 @@ fun JKSportAppRoot(
                             scheduleFilter = scheduleFilter,
                             searchQuery = searchQuery,
                             matches = matches,
+                            tvChannels = tvChannels,
                             loading = loadingMatches,
                             error = matchesError,
                             savedIds = savedIds,
@@ -365,10 +486,10 @@ fun JKSportAppRoot(
                             reminderIds = reminders.map { it.matchId }.toSet(),
                             favoriteNames = favoriteNames,
                             settings = settings,
+                            showMultiViewBar = showMultiViewBar,
                             repo = viewModel.repo,
                             onSelectSport = viewModel::setSelectedSport,
                             onSelectFilter = viewModel::setScheduleFilter,
-                            onSearchChange = viewModel::setSearchQuery,
                             onRetry = viewModel::refreshMatches,
                             onToggleSaved = viewModel::toggleSavedMatch,
                             onToggleReminder = viewModel::toggleReminder,
@@ -378,6 +499,8 @@ fun JKSportAppRoot(
                             },
                             onClearMultiViewPins = viewModel::clearMultiViewPins,
                             onOpenMatch = viewModel::openMatchPlayer,
+                            onOpenTvChannel = viewModel::openTvPlayer,
+                            onGoToTvTab = { viewModel.setActiveTab(AppTab.TV) },
                             onOpenSettings = { viewModel.setActiveTab(AppTab.SETTINGS) }
                         )
 
@@ -426,11 +549,13 @@ fun JKSportAppRoot(
                             onRemoveReminder = viewModel::removeReminder,
                             onClearReminders = viewModel::clearReminders,
                             onRequestNotifPermission = onRequestNotificationPermission,
-                            onViewMatches = { viewModel.setActiveTab(AppTab.MATCHES) }
+                            onViewMatches = { viewModel.setActiveTab(AppTab.MATCHES) },
+                            onOpenPrivacyPolicy = { showPrivacyViewer = true }
                         )
                     }
                 }
             }
+        }
         }
     }
 }
@@ -469,6 +594,7 @@ private fun MatchesTabScreen(
     scheduleFilter: ScheduleFilter,
     searchQuery: String,
     matches: List<MatchItem>,
+    tvChannels: List<TvChannel>,
     loading: Boolean,
     error: String?,
     savedIds: Set<String>,
@@ -476,10 +602,10 @@ private fun MatchesTabScreen(
     reminderIds: Set<String>,
     favoriteNames: List<String>,
     settings: AppSettings,
+    showMultiViewBar: Boolean,
     repo: SportsRepository,
     onSelectSport: (String) -> Unit,
     onSelectFilter: (ScheduleFilter) -> Unit,
-    onSearchChange: (String) -> Unit,
     onRetry: () -> Unit,
     onToggleSaved: (String) -> Unit,
     onToggleReminder: (MatchItem) -> Unit,
@@ -487,9 +613,11 @@ private fun MatchesTabScreen(
     onChangeMultiViewLimit: (Int) -> Unit,
     onClearMultiViewPins: () -> Unit,
     onOpenMatch: (MatchItem) -> Unit,
+    onOpenTvChannel: (TvChannel) -> Unit,
+    onGoToTvTab: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val launchVoiceSearch = rememberVoiceInputLauncher(onSearchChange)
+    var showAllTournaments by rememberSaveable { mutableStateOf(false) }
 
     val filtered = remember(matches, scheduleFilter, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -508,30 +636,31 @@ private fun MatchesTabScreen(
         }
     }
 
-    val quickPicks = remember(matches, favoriteNames) {
-        val out = LinkedHashSet<String>()
-        favoriteNames.take(3).forEach { out.add(it) }
-        matches.filter { it.status == MatchStatus.LIVE }.forEach { m ->
-            if (out.size < 6 && m.tournament.length in 3..26) {
-                out.add(m.tournament)
-            }
-        }
-        out.take(6)
+    val liveMatchesAll = remember(filtered) {
+        filtered.filter { it.status == MatchStatus.LIVE }
     }
 
-    val liveMatchesAll = remember(matches) {
+    val allLiveUnfiltered = remember(matches) {
         matches.filter { it.status == MatchStatus.LIVE }
     }
 
-    val multiViewMatches = remember(settings.multiViewLimit, liveMatchesAll, pinnedMultiViewIds, scheduleFilter) {
+    val upcomingMatches = remember(filtered) {
+        filtered.filter { it.status == MatchStatus.UPCOMING }.take(14)
+    }
+
+    val topTvRail = remember(tvChannels) {
+        tvChannels.take(12)
+    }
+
+    val multiViewMatches = remember(settings.multiViewLimit, allLiveUnfiltered, pinnedMultiViewIds, scheduleFilter) {
         if (settings.multiViewLimit <= 0 || scheduleFilter == ScheduleFilter.TOMORROW) {
             emptyList()
         } else if (pinnedMultiViewIds.isNotEmpty()) {
-            val map = liveMatchesAll.associateBy { it.id }
+            val map = allLiveUnfiltered.associateBy { it.id }
             val pinned = pinnedMultiViewIds.mapNotNull { map[it] }.take(4)
-            pinned.ifEmpty { liveMatchesAll.take(settings.multiViewLimit) }
+            pinned.ifEmpty { allLiveUnfiltered.take(settings.multiViewLimit) }
         } else {
-            liveMatchesAll.take(settings.multiViewLimit)
+            allLiveUnfiltered.take(settings.multiViewLimit)
         }
     }
 
@@ -545,11 +674,11 @@ private fun MatchesTabScreen(
                 val isSaved = savedIds.contains(m.id)
                 val reason = when {
                     isFav -> "Favorite"
-                    isSaved -> "Saved Pick"
-                    isMajor && m.status == MatchStatus.LIVE -> "Big Live Match"
-                    m.status == MatchStatus.LIVE -> "Live Now"
+                    isSaved -> "Saved"
+                    isMajor && m.status == MatchStatus.LIVE -> "Big Live"
+                    m.status == MatchStatus.LIVE -> "Live"
                     isMajor -> "Top Event"
-                    else -> "Top Pick"
+                    else -> "Pick"
                 }
                 val score = (if (isFav) 120 else 0) +
                     (if (isSaved) 80 else 0) +
@@ -558,7 +687,22 @@ private fun MatchesTabScreen(
                 Triple(m, reason, score)
             }
             .sortedByDescending { it.third }
-            .take(8)
+            .take(10)
+    }
+
+    val heroSlides = remember(suggested, liveMatchesAll, filtered) {
+        val picked = mutableListOf<MatchItem>()
+        val seen = HashSet<String>()
+        suggested.forEach { (m, _, _) ->
+            if (picked.size < 5 && seen.add(m.id)) picked.add(m)
+        }
+        liveMatchesAll.forEach { m ->
+            if (picked.size < 5 && seen.add(m.id)) picked.add(m)
+        }
+        filtered.forEach { m ->
+            if (picked.size < 5 && seen.add(m.id)) picked.add(m)
+        }
+        picked
     }
 
     val tournamentGroups = remember(filtered) {
@@ -572,108 +716,52 @@ private fun MatchesTabScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Search Bar + Voice Search Mic
+        // 1. Sleek Single-Line Sports & Quick Filter Strip
         item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                singleLine = true,
-                placeholder = { Text("Search players, teams, tournaments...", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchChange("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear")
-                            }
-                        }
-                        IconButton(onClick = launchVoiceSearch) {
-                            Icon(Icons.Rounded.Mic, contentDescription = "Voice Search", tint = EmeraldAccent)
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // Smart Quick Picks Pills
-        if (quickPicks.isNotEmpty()) {
-            item {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    item {
-                        Text(
-                            text = "QUICK PICKS",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    items(quickPicks, key = { "qp-$it" }) { term ->
-                        val active = searchQuery.equals(term, ignoreCase = true)
-                        ChipPill(
-                            label = term,
-                            selected = active,
-                            onClick = { onSearchChange(if (active) "" else term) }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (sports.size > 1) {
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        ChipPill(
-                            label = "All (${sports.sumOf { it.liveCount }})",
-                            selected = selectedSport == "all",
-                            onClick = { onSelectSport("all") }
-                        )
-                    }
-                    items(sports, key = { it.id }) { sp ->
-                        ChipPill(
-                            label = if (sp.liveCount > 0) "${sp.label} (${sp.liveCount})" else sp.label,
-                            selected = selectedSport == sp.id,
-                            onClick = { onSelectSport(sp.id) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Schedule Filter + Native Multi-View Count Selector
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ScheduleFilter.entries.forEach { f ->
-                        ChipPill(
-                            label = f.label,
-                            selected = scheduleFilter == f,
-                            onClick = { onSelectFilter(f) }
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item {
                     ChipPill(
-                        label = "+ Sports (${sports.size})",
+                        label = "All (${sports.sumOf { it.liveCount }})",
+                        selected = selectedSport == "all",
+                        onClick = { onSelectSport("all") }
+                    )
+                }
+                items(sports, key = { it.id }) { sp ->
+                    ChipPill(
+                        label = if (sp.liveCount > 0) "${sp.label} (${sp.liveCount})" else sp.label,
+                        selected = selectedSport == sp.id,
+                        onClick = { onSelectSport(sp.id) }
+                    )
+                }
+                item {
+                    val order = ScheduleFilter.entries
+                    val nextFilter = order[(order.indexOf(scheduleFilter) + 1) % order.size]
+                    ChipPill(
+                        label = scheduleFilter.label,
+                        selected = scheduleFilter != ScheduleFilter.ALL,
+                        onClick = { onSelectFilter(nextFilter) }
+                    )
+                }
+                item {
+                    ChipPill(
+                        label = "+ Sports",
                         selected = false,
                         onClick = onOpenSettings
                     )
                 }
+            }
+        }
 
-                if (liveMatchesAll.isNotEmpty()) {
+        // Optional Multi-View Bar & Wall (Only visible when opened from Top Bar or active)
+        if ((showMultiViewBar || multiViewMatches.isNotEmpty()) && allLiveUnfiltered.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -683,7 +771,7 @@ private fun MatchesTabScreen(
                     ) {
                         Text(
                             text = "MULTI-VIEW",
-                            color = EmeraldAccent,
+                            color = BrandCyan,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -702,62 +790,413 @@ private fun MatchesTabScreen(
                             )
                         }
                     }
+
+                    if (multiViewMatches.isNotEmpty()) {
+                        MultiViewWall(
+                            matches = multiViewMatches,
+                            repo = repo,
+                            dataSaver = settings.dataSaver,
+                            showHud = settings.showScoreHud,
+                            isPinnedMode = pinnedMultiViewIds.isNotEmpty(),
+                            onExpandMatch = onOpenMatch,
+                            onUnpinMatch = onToggleMultiViewPin
+                        )
+                    }
                 }
             }
         }
 
-        // Simultaneous Native Multi-View ExoPlayer Wall
-        if (multiViewMatches.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Live Multi-View (${multiViewMatches.size} / ${liveMatchesAll.size} Live)",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                    MultiViewWall(
-                        matches = multiViewMatches,
-                        repo = repo,
-                        dataSaver = settings.dataSaver,
-                        showHud = settings.showScoreHud,
-                        isPinnedMode = pinnedMultiViewIds.isNotEmpty(),
-                        onExpandMatch = onOpenMatch,
-                        onUnpinMatch = onToggleMultiViewPin
-                    )
+        when {
+            loading && matches.isEmpty() -> {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(MaterialTheme.colorScheme.surface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = BrandCyan)
+                    }
+                }
+            }
+
+            error != null && matches.isEmpty() -> {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(error, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = onRetry,
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandCyan)
+                            ) {
+                                Text("Retry", color = OnAccentDark, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            heroSlides.isNotEmpty() -> {
+                // 2. JioHotstar Hero Spotlight Pager (Smooth Swipe + Auto-Slide)
+                item {
+                    val pagerState = rememberPagerState(pageCount = { heroSlides.size })
+                    LaunchedEffect(settings.heroAutoSlide, heroSlides.size) {
+                        if (!settings.heroAutoSlide || heroSlides.size <= 1) return@LaunchedEffect
+                        while (true) {
+                            delay(6000L)
+                            if (!pagerState.isScrollInProgress && heroSlides.size > 1) {
+                                val next = (pagerState.currentPage + 1) % heroSlides.size
+                                pagerState.animateScrollToPage(next)
+                            }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HorizontalPager(
+                            state = pagerState,
+                            pageSpacing = 12.dp,
+                            beyondViewportPageCount = 1,
+                            userScrollEnabled = true,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { pageIdx ->
+                            val hero = heroSlides[pageIdx]
+                            HotstarHeroBannerCard(
+                                match = hero,
+                                isSaved = savedIds.contains(hero.id),
+                                isReminded = reminderIds.contains(hero.id),
+                                onWatch = { onOpenMatch(hero) },
+                                onToggleSaved = { onToggleSaved(hero.id) },
+                                onToggleReminder = { onToggleReminder(hero) }
+                            )
+                        }
+
+                        if (heroSlides.size > 1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(heroSlides.size) { idx ->
+                                    val selected = pagerState.currentPage == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(horizontal = 3.dp)
+                                            .height(6.dp)
+                                            .width(if (selected) 20.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) BrandCyan else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Pro Suggested Matches Strip
-        if (suggested.isNotEmpty()) {
+        // 3. RAIL 1: Live Now (Hotstar Horizontal Poster Rail)
+        if (liveMatchesAll.isNotEmpty() && scheduleFilter != ScheduleFilter.TOMORROW) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(CrimsonLive)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Live Now",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 18.sp
+                            )
+                        }
+                        Text(
+                            text = "${liveMatchesAll.size} Streaming",
+                            color = BrandCyan,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(liveMatchesAll.take(16), key = { "live-rail-${it.id}" }) { m ->
+                            val isSaved = savedIds.contains(m.id)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .width(236.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                                    .clickable { onOpenMatch(m) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(13.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            color = CrimsonLive.copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (m.clockLabel.isNotBlank() && m.clockLabel != "LIVE") "LIVE · ${m.clockLabel}" else "LIVE",
+                                                color = CrimsonLive,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onToggleSaved(m.id) },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                contentDescription = "Save",
+                                                tint = if (isSaved) BrandCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    TeamScoreLine(m.homeName, m.homeLogo, m.homeScore, m.servingTeam == "home")
+                                    TeamScoreLine(m.awayName, m.awayLogo, m.awayScore, m.servingTeam == "away")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = m.tournament,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "▶ Watch",
+                                            color = BrandCyan,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. RAIL 2: Top Sports TV Channels (Hotstar Quick Channel Strip)
+        if (topTvRail.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Suggested For You",
+                            text = "Top Sports TV",
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
                         )
                         Text(
-                            text = "Top ${suggested.size} Pro Picks",
-                            color = EmeraldAccent,
+                            text = "See All →",
+                            color = BrandCyan,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable(onClick = onGoToTvTab)
                         )
                     }
+
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(suggested, key = { "sug-${it.first.id}" }) { (m, reason, _) ->
+                        items(topTvRail, key = { "tv-rail-${it.id}" }) { ch ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
-                                    .width(248.dp)
+                                    .width(122.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                    .clickable { onOpenTvChannel(ch) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(ObsidianBg)
+                                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (ch.logo.isNotBlank()) {
+                                            AsyncImage(
+                                                model = ch.logo,
+                                                contentDescription = ch.name,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(40.dp)
+                                            )
+                                        } else {
+                                            Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = BrandCyan)
+                                        }
+                                    }
+                                    Text(
+                                        text = ch.name,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = ch.country.ifBlank { "Sports TV" },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. RAIL 3: Top Picks For You
+        if (suggested.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Top Picks For You",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(suggested, key = { "sug-${it.first.id}" }) { (m, reason, _) ->
+                            val badgeColor = when (reason) {
+                                "Favorite" -> BrandGold
+                                "Big Live", "Live" -> CrimsonLive
+                                else -> BrandCyan
+                            }
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .width(230.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                                    .clickable { onOpenMatch(m) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            color = badgeColor.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = reason.uppercase(),
+                                                color = badgeColor,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = m.sportLabel,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Text(
+                                        text = "${m.homeName} vs ${m.awayName}",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = m.tournament,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "${m.homeScore}:${m.awayScore}",
+                                            color = BrandCyan,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. RAIL 4: Coming Up Next
+        if (upcomingMatches.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Coming Up Next",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(upcomingMatches, key = { "up-${it.id}" }) { m ->
+                            val reminded = reminderIds.contains(m.id)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .width(220.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                                     .clickable { onOpenMatch(m) }
                             ) {
                                 Column(
@@ -770,33 +1209,44 @@ private fun MatchesTabScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Surface(
-                                            color = EmeraldAccent.copy(alpha = 0.18f),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
                                             shape = RoundedCornerShape(6.dp)
                                         ) {
                                             Text(
-                                                text = reason.uppercase(),
-                                                color = EmeraldAccent,
+                                                text = m.clockLabel.ifBlank { "SOON" },
+                                                color = BrandCyan,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 10.sp,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
-                                        Text(
-                                            text = m.clockLabel.ifBlank { m.sportLabel },
-                                            color = if (m.status == MatchStatus.LIVE) CrimsonLive else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp
-                                        )
+                                        IconButton(
+                                            onClick = { onToggleReminder(m) },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (reminded) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                                                contentDescription = "Remind me",
+                                                tint = if (reminded) BrandGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
+                                    Text(
+                                        text = "${m.homeName} vs ${m.awayName}",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         text = "${m.sportLabel} · ${m.tournament}",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    TeamScoreLine(m.homeName, m.homeLogo, m.homeScore, m.servingTeam == "home")
-                                    TeamScoreLine(m.awayName, m.awayLogo, m.awayScore, m.servingTeam == "away")
                                 }
                             }
                         }
@@ -805,81 +1255,41 @@ private fun MatchesTabScreen(
             }
         }
 
-        when {
-            loading && matches.isEmpty() -> {
-                item {
-                    Box(
+        // 7. Collapsible Full Tournament Directory
+        if (tournamentGroups.isNotEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .clickable { showAllTournaments = !showAllTournaments }
+                ) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = EmeraldAccent)
-                    }
-                }
-            }
-
-            error != null && matches.isEmpty() -> {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(error, color = MaterialTheme.colorScheme.onSurface)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                onClick = onRetry,
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent)
-                            ) {
-                                Text("Retry", color = OnAccentDark, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            tournamentGroups.isEmpty() -> {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "No matches found for this filter.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(20.dp)
-                        )
-                    }
-                }
-            }
-
-            else -> {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Tournament Schedule",
+                            text = "Browse All Tournaments (${tournamentGroups.size} leagues · ${filtered.size} matches)",
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = "${tournamentGroups.size} leagues · ${filtered.size} matches",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp
+                        Icon(
+                            imageVector = if (showAllTournaments) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = BrandCyan
                         )
                     }
                 }
+            }
 
+            if (showAllTournaments) {
                 items(tournamentGroups, key = { it.first }) { (groupTitle, groupMatches) ->
                     TournamentGroupCard(
                         groupTitle = groupTitle,
@@ -894,6 +1304,203 @@ private fun MatchesTabScreen(
                         onToggleMultiViewPin = onToggleMultiViewPin,
                         onOpenMatch = onOpenMatch
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HotstarHeroBannerCard(
+    match: MatchItem,
+    isSaved: Boolean,
+    isReminded: Boolean,
+    onWatch: () -> Unit,
+    onToggleSaved: () -> Unit,
+    onToggleReminder: () -> Unit
+) {
+    val scoreText = if (match.sportId == "tennis" && (match.gameHome.isNotBlank() || match.gameAway.isNotBlank())) {
+        "${match.gameHome.ifBlank { "0" }} : ${match.gameAway.ifBlank { "0" }}"
+    } else {
+        "${match.homeScore} : ${match.awayScore}"
+    }
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1428)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, BrandCyan.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF102042),
+                            Color(0xFF091226),
+                            Color(0xFF060913)
+                        )
+                    )
+                )
+                .padding(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // Hero Status + League Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (match.status == MatchStatus.LIVE) {
+                            Surface(
+                                color = CrimsonLive.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = if (match.clockLabel.isNotBlank() && match.clockLabel != "LIVE") "● LIVE · ${match.clockLabel}" else "● LIVE",
+                                    color = CrimsonLive,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else {
+                            Surface(
+                                color = BrandCyan.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = match.clockLabel.ifBlank { "FEATURED" },
+                                    color = BrandCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${match.sportLabel} · ${match.tournament}",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Matchup VS Stage
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        TeamBadge(match.homeName, match.homeLogo, size = 44.dp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = match.homeName,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
+                        Text(
+                            text = scoreText,
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 26.sp
+                        )
+                        if (match.periods.isNotEmpty()) {
+                            Text(
+                                text = match.periods.joinToString("  ") { "${it.home}-${it.away}" },
+                                color = BrandCyan,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        TeamBadge(match.awayName, match.awayLogo, size = 44.dp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = match.awayName,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Hero Watch CTA + Bookmark/Reminder
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onWatch,
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandCyan),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(46.dp)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = OnAccentDark)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Watch Now", color = OnAccentDark, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                    }
+
+                    Surface(
+                        color = if (isSaved) BrandCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.1f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.size(46.dp).clickable(onClick = onToggleSaved)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = "Watchlist",
+                                tint = if (isSaved) BrandCyan else Color.White
+                            )
+                        }
+                    }
+
+                    if (match.status != MatchStatus.LIVE) {
+                        Surface(
+                            color = if (isReminded) BrandGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.1f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(46.dp).clickable(onClick = onToggleReminder)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isReminded) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                                    contentDescription = "Remind me",
+                                    tint = if (isReminded) BrandGold else Color.White
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1200,6 +1807,12 @@ private fun LiveTvTabScreen(
             .map { it.key }
     }
 
+    val featuredNetworks = remember(channels) {
+        val re = Regex("willow|star sports|sky sports|espn|bein|tnt|sony|dazn|fox", RegexOption.IGNORE_CASE)
+        val matched = channels.filter { re.containsMatchIn(it.name) }
+        (if (matched.size >= 5) matched else channels).take(12)
+    }
+
     val filtered = remember(channels, search, selectedCountry, favoriteTvIds) {
         val q = search.trim().lowercase()
         channels.filter { ch ->
@@ -1216,137 +1829,302 @@ private fun LiveTvTabScreen(
         }.sortedByDescending { favoriteTvIds.contains(it.id) }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            value = search,
-            onValueChange = onSearchChange,
-            singleLine = true,
-            placeholder = { Text("Search ${channels.size} TV channels (Willow, Sky, Star, ESPN)...", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (search.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 155.dp),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        // 1. Hotstar Spotlight Live TV Banner (Scrolls smoothly on swipe up)
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1428)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, BrandCyan.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF102042), Color(0xFF091226), Color(0xFF060913))
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            color = CrimsonLive.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Rounded.Radio, contentDescription = null, tint = CrimsonLive, modifier = Modifier.size(12.dp))
+                                Text(
+                                    text = "24/7 LIVE SPORTS TV",
+                                    color = CrimsonLive,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Global Sports & Broadcast TV",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 20.sp
+                        )
+                        Text(
+                            text = "${filtered.size} channels ready · ${favoriteTvIds.size} starred · Ad-free HD",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp
+                        )
+                        val leadChannel = featuredNetworks.firstOrNull() ?: filtered.firstOrNull()
+                        if (leadChannel != null) {
+                            Button(
+                                onClick = { onOpenChannel(leadChannel) },
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandCyan),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(42.dp)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = OnAccentDark)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Watch ${leadChannel.name}",
+                                    color = OnAccentDark,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
-                    IconButton(onClick = launchVoiceSearch) {
-                        Icon(Icons.Rounded.Mic, contentDescription = "Voice Search TV", tint = EmeraldAccent)
-                    }
-                }
-            },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (countries.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    ChipPill(
-                        label = "All (${channels.size})",
-                        selected = selectedCountry == "All",
-                        onClick = { onSelectCountry("All") }
-                    )
-                }
-                item {
-                    ChipPill(
-                        label = "Favorites (${favoriteTvIds.size})",
-                        selected = selectedCountry == "Favorites",
-                        onClick = { onSelectCountry("Favorites") }
-                    )
-                }
-                items(countries.take(15), key = { "c-$it" }) { country ->
-                    ChipPill(
-                        label = country,
-                        selected = selectedCountry == country,
-                        onClick = { onSelectCountry(country) }
-                    )
                 }
             }
         }
 
+        // 2. Search + Voice
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            OutlinedTextField(
+                value = search,
+                onValueChange = onSearchChange,
+                singleLine = true,
+                placeholder = { Text("Search ${channels.size} TV channels (Willow, Sky, Star, ESPN)...", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (search.isNotEmpty()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                            }
+                        }
+                        IconButton(onClick = launchVoiceSearch) {
+                            Icon(Icons.Rounded.Mic, contentDescription = "Voice Search TV", tint = BrandCyan)
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // 3. Country & Favorites Filter Chips
+        if (countries.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        ChipPill(
+                            label = "All (${channels.size})",
+                            selected = selectedCountry == "All",
+                            onClick = { onSelectCountry("All") }
+                        )
+                    }
+                    item {
+                        ChipPill(
+                            label = "★ Starred (${favoriteTvIds.size})",
+                            selected = selectedCountry == "Favorites",
+                            onClick = { onSelectCountry("Favorites") }
+                        )
+                    }
+                    items(countries.take(15), key = { "c-$it" }) { country ->
+                        ChipPill(
+                            label = country,
+                            selected = selectedCountry == country,
+                            onClick = { onSelectCountry(country) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Featured Networks Horizontal Rail
+        if (featuredNetworks.isNotEmpty() && search.isBlank() && selectedCountry == "All") {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Featured Sports Networks",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(featuredNetworks, key = { "feat-net-${it.id}" }) { ch ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .width(126.dp)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                    .clickable { onOpenChannel(ch) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(ObsidianBg)
+                                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (ch.image.isNotBlank()) {
+                                            AsyncImage(
+                                                model = ch.image,
+                                                contentDescription = ch.name,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(38.dp)
+                                            )
+                                        } else {
+                                            Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = BrandCyan)
+                                        }
+                                    }
+                                    Text(
+                                        text = ch.name,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "LIVE TV",
+                                        color = CrimsonLive,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Loading / Error / Channel Grid
         when {
             loading && channels.isEmpty() -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = EmeraldAccent)
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = BrandCyan)
+                    }
                 }
             }
 
             error != null && channels.isEmpty() -> {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(24.dp)) {
-                    Text(error, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent)) {
-                        Text("Retry", color = OnAccentDark, fontWeight = FontWeight.Bold)
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(24.dp)) {
+                        Text(error, color = MaterialTheme.colorScheme.onSurface)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(containerColor = BrandCyan)) {
+                            Text("Retry", color = OnAccentDark, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
 
             else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 155.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filtered, key = { it.id }) { ch ->
-                        val isFav = favoriteTvIds.contains(ch.id)
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.clickable { onOpenChannel(ch) }
+                items(filtered, key = { it.id }) { ch ->
+                    val isFav = favoriteTvIds.contains(ch.id)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                            .clickable { onOpenChannel(ch) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ObsidianBg)
+                                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(54.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (ch.image.isNotBlank()) {
-                                        AsyncImage(
-                                            model = ch.image,
-                                            contentDescription = ch.name,
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.fillMaxSize().padding(6.dp)
-                                        )
-                                    } else {
-                                        Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = EmeraldAccent)
-                                    }
-
-                                    IconButton(
-                                        onClick = { onToggleFavoriteTv(ch.id) },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(28.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                            contentDescription = "Favorite Channel",
-                                            tint = if (isFav) AmberStar else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+                                if (ch.image.isNotBlank()) {
+                                    AsyncImage(
+                                        model = ch.image,
+                                        contentDescription = ch.name,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize().padding(8.dp)
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = BrandCyan)
                                 }
+
+                                IconButton(
+                                    onClick = { onToggleFavoriteTv(ch.id) },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                        contentDescription = "Favorite Channel",
+                                        tint = if (isFav) BrandGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = ch.name,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = ch.name,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
+                                    text = ch.country.ifBlank { ch.category },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 10.sp,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = "${ch.category} · ${ch.country}",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "▶ Watch",
+                                    color = BrandCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
                                 )
                             }
                         }
@@ -1373,15 +2151,63 @@ private fun SavedTabScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Hotstar "My Space & Watchlist" Header Banner
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1428)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, BrandCyan.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF102042), Color(0xFF091226), Color(0xFF060913))
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            color = BrandCyan.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "MY SPACE & WATCHLIST",
+                                color = BrandCyan,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(
+                            text = "Saved & Following",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp
+                        )
+                        Text(
+                            text = "${matches.size} Saved · ${favoriteChannels.size} TV · ${reminders.size} Reminders · ${favoriteNames.size} Teams",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
         if (favoriteNames.isNotEmpty()) {
             item {
                 Text(
                     text = "Favorite Teams & Players",
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp
                 )
             }
             item {
@@ -1389,14 +2215,16 @@ private fun SavedTabScreen(
                     items(favoriteNames, key = { it }) { name ->
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.clickable { onRemoveFavorite(name) }
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                                .clickable { onRemoveFavorite(name) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Star, contentDescription = null, tint = AmberStar, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.Star, contentDescription = null, tint = BrandGold, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(name, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -1413,8 +2241,8 @@ private fun SavedTabScreen(
                 Text(
                     text = "Pinned TV Channels (${favoriteChannels.size})",
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp
                 )
             }
             item {
@@ -1422,14 +2250,16 @@ private fun SavedTabScreen(
                     items(favoriteChannels, key = { it.id }) { ch ->
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.clickable { onOpenChannel(ch) }
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .clickable { onOpenChannel(ch) }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = EmeraldAccent, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = BrandCyan, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(ch.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
@@ -1444,15 +2274,17 @@ private fun SavedTabScreen(
                 Text(
                     text = "Active Reminders (${reminders.size})",
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp
                 )
             }
             items(reminders, key = { "rem-${it.matchId}" }) { rem ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                 ) {
                     Row(
                         modifier = Modifier
@@ -1462,7 +2294,7 @@ private fun SavedTabScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = AmberStar, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = BrandGold, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(rem.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1485,8 +2317,8 @@ private fun SavedTabScreen(
             Text(
                 text = "Saved Matches (${matches.size})",
                 color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp
             )
         }
 
@@ -1494,11 +2326,13 @@ private fun SavedTabScreen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
                 ) {
                     Column(
-                        modifier = Modifier.padding(20.dp),
+                        modifier = Modifier.padding(22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -1506,12 +2340,12 @@ private fun SavedTabScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Button(
                             onClick = onBrowseMatches,
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent)
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandCyan)
                         ) {
-                            Text("Browse Matches", color = OnAccentDark, fontWeight = FontWeight.Bold)
+                            Text("Browse Matches", color = OnAccentDark, fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
@@ -1521,7 +2355,9 @@ private fun SavedTabScreen(
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                 ) {
                     MatchRowInsideGroup(
                         match = m,
@@ -1559,39 +2395,68 @@ private fun SettingsTabScreen(
     onRemoveReminder: (String) -> Unit,
     onClearReminders: () -> Unit,
     onRequestNotifPermission: () -> Unit,
-    onViewMatches: () -> Unit
+    onViewMatches: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit
 ) {
     var subTab by remember { mutableStateOf(SettingsSubTab.PLAYER) }
     var favInput by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Hotstar Pro Profile & Quick Status Header
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1428)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, BrandCyan.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
         ) {
-            Text(
-                text = "App Settings",
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Bold,
-                fontSize = 22.sp
-            )
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.clickable(onClick = onResetDefaults)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF102042), Color(0xFF091226), Color(0xFF060913))
+                        )
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Reset",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    JkPlayTriangleLogo(modifier = Modifier.size(38.dp), showFrame = true)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "App Settings",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                        Text(
+                            text = "${enabledSports.size} sports · ${settings.preferredQuality.label} · ${reminders.size} alerts",
+                            color = BrandCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Surface(
+                    color = Color.White.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.clickable(onClick = onResetDefaults)
+                ) {
+                    Text(
+                        text = "Reset",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
             }
         }
 
-        // Clean 4-tab switcher so settings never feel crowded
+        // Clean 4-tab switcher with Hotstar electric cyan active pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1606,7 +2471,7 @@ private fun SettingsTabScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (active) EmeraldAccent else Color.Transparent)
+                        .background(if (active) BrandCyan else Color.Transparent)
                         .clickable { subTab = tab }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
@@ -1665,6 +2530,12 @@ private fun SettingsTabScreen(
                         checked = settings.showScoreHud,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showScoreHud = v) } }
                     )
+                    SettingSwitchCard(
+                        title = "Hero Spotlight Auto-Slide",
+                        subtitle = "Cycle top featured matches on Home every 6s",
+                        checked = settings.heroAutoSlide,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(heroAutoSlide = v) } }
+                    )
 
                     Text(
                         text = "Default Stream Quality",
@@ -1717,12 +2588,12 @@ private fun SettingsTabScreen(
                         val active = enabledSports.contains(sp.id)
                         Card(
                             colors = CardDefaults.cardColors(
-                                containerColor = if (active) EmeraldAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface
+                                containerColor = if (active) BrandCyan.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (active) Modifier.border(1.dp, EmeraldAccent, RoundedCornerShape(12.dp)) else Modifier)
+                                .then(if (active) Modifier.border(1.dp, BrandCyan, RoundedCornerShape(14.dp)) else Modifier.border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp)))
                                 .clickable { onToggleSport(sp.id) }
                         ) {
                             Row(
@@ -1746,10 +2617,10 @@ private fun SettingsTabScreen(
                                             Text("Set Default", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                                         }
                                     } else if (defaultSport == sp.id) {
-                                        Text("Default", color = EmeraldAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text("Default", color = BrandCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                     if (active) {
-                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = EmeraldAccent)
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = BrandCyan)
                                     }
                                 }
                             }
@@ -1758,10 +2629,10 @@ private fun SettingsTabScreen(
 
                     Button(
                         onClick = onViewMatches,
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandCyan),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("View Selected Matches", color = OnAccentDark, fontWeight = FontWeight.Bold)
+                        Text("View Selected Matches", color = OnAccentDark, fontWeight = FontWeight.ExtraBold)
                     }
                 }
 
@@ -1774,7 +2645,7 @@ private fun SettingsTabScreen(
                     )
 
                     Surface(
-                        color = if (hasNotifPermission) EmeraldAccent.copy(alpha = 0.16f) else EmeraldAccent,
+                        color = if (hasNotifPermission) BrandCyan.copy(alpha = 0.16f) else BrandCyan,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1789,19 +2660,19 @@ private fun SettingsTabScreen(
                                 Icon(
                                     Icons.Rounded.Notifications,
                                     contentDescription = null,
-                                    tint = if (hasNotifPermission) EmeraldAccent else OnAccentDark,
+                                    tint = if (hasNotifPermission) BrandCyan else OnAccentDark,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (hasNotifPermission) "Android Push Notifications Active" else "Enable Android Push Alerts",
-                                    color = if (hasNotifPermission) EmeraldAccent else OnAccentDark,
+                                    color = if (hasNotifPermission) BrandCyan else OnAccentDark,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
                             }
                             if (hasNotifPermission) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = EmeraldAccent, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = BrandCyan, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -1820,7 +2691,7 @@ private fun SettingsTabScreen(
                                 onToggleFavorite(favInput)
                                 favInput = ""
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent)
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandCyan)
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = "Add", tint = OnAccentDark)
                         }
@@ -1837,7 +2708,9 @@ private fun SettingsTabScreen(
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1847,7 +2720,7 @@ private fun SettingsTabScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.Star, contentDescription = null, tint = AmberStar, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.Star, contentDescription = null, tint = BrandGold, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                     }
@@ -1891,7 +2764,9 @@ private fun SettingsTabScreen(
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1941,21 +2816,274 @@ private fun SettingsTabScreen(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = "JK Sport TV v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp
                             )
                             Text(
-                                "Native Kotlin Pro • 120Hz / 120fps Smooth • Android 7–15+ Safe Edge-to-Edge",
+                                "Native Kotlin Hotstar Pro • 120Hz Smooth • Android 7–15+ Edge-to-Edge",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp
                             )
+                            Surface(
+                                color = BrandCyan.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onOpenPrivacyPolicy)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Rounded.Shield, contentDescription = null, tint = BrandCyan, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = "Privacy Policy & Source Disclaimer",
+                                            color = BrandCyan,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Text("View", color = BrandCyan, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                                }
+                            }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JkHotstarNavigationDrawer(
+    activeTab: AppTab,
+    selectedSport: String,
+    enabledSports: List<SportCategory>,
+    liveCount: Int,
+    tvCount: Int,
+    savedCount: Int,
+    settings: AppSettings,
+    showMultiViewBar: Boolean,
+    onClose: () -> Unit,
+    onSelectTab: (AppTab) -> Unit,
+    onSelectSport: (String) -> Unit,
+    onToggleMultiViewBar: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
+    ModalDrawerSheet(
+        drawerContainerColor = if (settings.darkTheme) Color(0xFF080E1E) else MaterialTheme.colorScheme.surface,
+        modifier = Modifier.width(305.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(Brush.horizontalGradient(listOf(BrandCyan, BrandBlue, BrandRed, BrandGold, BrandGreen)))
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Hotstar Pro Header Card
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1B35)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, BrandCyan.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            JkPlayTriangleLogo(modifier = Modifier.size(38.dp), showFrame = true)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text("JK Sport TV", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                                Text("Hotstar Pro Edition", color = BrandCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(color = CrimsonLive.copy(alpha = 0.2f), shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                text = "● $liveCount Live",
+                                color = CrimsonLive,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(color = BrandCyan.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                text = "$tvCount TV",
+                                color = BrandCyan,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(color = BrandGold.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                text = "$savedCount Saved",
+                                color = BrandGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "BROWSE",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            AppTab.entries.forEach { tab ->
+                val active = activeTab == tab
+                val icon = when (tab) {
+                    AppTab.MATCHES -> Icons.Rounded.SportsTennis
+                    AppTab.TV -> Icons.Rounded.LiveTv
+                    AppTab.SAVED -> Icons.Rounded.Bookmark
+                    AppTab.SETTINGS -> Icons.Rounded.Settings
+                }
+                Surface(
+                    color = if (active) BrandCyan else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { onSelectTab(tab) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(icon, contentDescription = null, tint = if (active) OnAccentDark else BrandCyan, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = tab.label,
+                                color = if (active) OnAccentDark else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (enabledSports.isNotEmpty()) {
+                Text(
+                    text = "SPORTS JUMP",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        ChipPill("All", selectedSport == "all") { onSelectSport("all") }
+                    }
+                    items(enabledSports, key = { "drw-${it.id}" }) { sp ->
+                        ChipPill(sp.label, selectedSport == sp.id) { onSelectSport(sp.id) }
+                    }
+                }
+            }
+
+            Text(
+                text = "QUICK CONTROLS",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            Surface(
+                color = if (showMultiViewBar || settings.multiViewLimit > 0) BrandCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleMultiViewBar)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Multi-View Wall", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        text = if (settings.multiViewLimit > 0) "${settings.multiViewLimit} ON" else "Open",
+                        color = BrandCyan,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            SettingSwitchCard(
+                title = "Hero Auto-Slide",
+                subtitle = "Cycle Spotlight cards every 6s",
+                checked = settings.heroAutoSlide,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(heroAutoSlide = v) } }
+            )
+            SettingSwitchCard(
+                title = "Data Saver",
+                subtitle = "Lower mobile HLS bitrate",
+                checked = settings.dataSaver,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(dataSaver = v) } }
+            )
+            SettingSwitchCard(
+                title = "Audio-Only Mode",
+                subtitle = "Listen to commentary only",
+                checked = settings.audioOnly,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(audioOnly = v) } }
+            )
+            SettingSwitchCard(
+                title = "Dark Stadium Theme",
+                subtitle = "Midnight-Navy OLED view",
+                checked = settings.darkTheme,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(darkTheme = v) } }
+            )
+
+            Surface(
+                color = BrandCyan.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenPrivacyPolicy)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Shield, contentDescription = null, tint = BrandCyan, modifier = Modifier.size(16.dp))
+                        Text("Privacy Policy & Terms", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BrandCyan)
+                    }
+                    Text("v${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1974,6 +3102,7 @@ private fun SettingSwitchCard(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
             .clickable { onCheckedChange(!checked) }
     ) {
         Row(
@@ -1995,7 +3124,7 @@ private fun SettingSwitchCard(
 @Composable
 private fun ChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
-        color = if (selected) EmeraldAccent else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (selected) BrandCyan else MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.clickable(onClick = onClick)
     ) {
