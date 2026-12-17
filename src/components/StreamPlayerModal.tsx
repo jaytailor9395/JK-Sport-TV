@@ -30,7 +30,6 @@ import type {
   StreamServer,
 } from '../types';
 import { fetchApiJson, resolvePlaybackUrl } from '../utils/api';
-import { fetchDirectMatchDetail } from '../utils/nativeUpstream';
 import {
   clearMediaSession,
   getPeriodLabel,
@@ -95,19 +94,11 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
     moved: boolean;
   } | null>(null);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null);
-  const fullscreenHistoryRef = useRef(false);
 
   useEffect(() => {
     if (!session || minimized) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === 'Backspace') {
-        if (document.fullscreenElement) {
-          e.preventDefault();
-          void document.exitFullscreen?.();
-        } else {
-          onToggleMinimize();
-        }
-      }
+      if (e.key === 'Escape') onToggleMinimize();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -115,28 +106,10 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
 
   useEffect(() => {
     const onFsChange = () => {
-      const active = Boolean(document.fullscreenElement);
-      setIsFullscreen(active);
-      if (!active) {
-        try { screen.orientation?.unlock?.(); } catch { /* orientation lock is optional */ }
-        if (fullscreenHistoryRef.current) {
-          fullscreenHistoryRef.current = false;
-          window.history.back();
-        }
-      }
-    };
-    const onBackNavigation = () => {
-      if (document.fullscreenElement) {
-        fullscreenHistoryRef.current = false;
-        void document.exitFullscreen?.();
-      }
+      setIsFullscreen(Boolean(document.fullscreenElement));
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    window.addEventListener('popstate', onBackNavigation);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFsChange);
-      window.removeEventListener('popstate', onBackNavigation);
-    };
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
   useEffect(() => {
@@ -181,8 +154,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
         }
         try {
           const data = await fetchApiJson<MatchDetailResponse>(
-            `/api/match/${encodeURIComponent(matchId)}`,
-            () => fetchDirectMatchDetail(matchId)
+            `/api/match/${encodeURIComponent(matchId)}`
           );
           if (cancelled) return;
           setDetail(data);
@@ -280,35 +252,21 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
         videoEl.play().catch(() => {});
       });
 
-      let networkRetries = 0;
-      let mediaRetries = 0;
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return;
-
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
-          networkRetries += 1;
-          hls.startLoad();
-          return;
-        }
-
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
-          mediaRetries += 1;
-          hls.recoverMediaError();
-          return;
-        }
-
-        if (settings.autoFailover && activeServerIdx + 1 < servers.length) {
-          const nextIdx = activeServerIdx + 1;
-          setFailoverBanner(
-            `Server ${activeServerIdx + 1} dropped · Auto-switched to ${servers[nextIdx]?.label || `Server ${nextIdx + 1}`}`
-          );
-          setActiveServerIdx(nextIdx);
-        } else {
-          setStreamError(
-            servers.length > 1
-              ? `Stream failed on ${activeServer.label}. Switch to another server below.`
-              : 'Stream playback failed. Please retry in a moment.'
-          );
+        if (data.fatal) {
+          if (settings.autoFailover && activeServerIdx + 1 < servers.length) {
+            const nextIdx = activeServerIdx + 1;
+            setFailoverBanner(
+              `Server ${activeServerIdx + 1} dropped · Auto-switched to ${servers[nextIdx]?.label || `Server ${nextIdx + 1}`}`
+            );
+            setActiveServerIdx(nextIdx);
+          } else {
+            setStreamError(
+              servers.length > 1
+                ? `Stream failed on ${activeServer.label}. Switch to another server below.`
+                : 'Stream playback failed. Please retry in a moment.'
+            );
+          }
         }
       });
 
@@ -379,28 +337,13 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
 
   if (!session) return null;
 
-  const toggleFullscreen = async () => {
+  const toggleFullscreen = () => {
     const el = stageRef.current;
     if (!el) return;
-    if (document.fullscreenElement) {
-      await document.exitFullscreen?.().catch(() => {});
-      return;
-    }
-    try {
-      fullscreenHistoryRef.current = true;
-      window.history.pushState({ jkSportTvFullscreen: true }, '', window.location.href);
-      await el.requestFullscreen?.();
-      try {
-        await screen.orientation?.lock?.('landscape');
-      } catch {
-        // Orientation locking is not supported on every Android device/browser.
-      }
-    } catch {
-      if (fullscreenHistoryRef.current) {
-        fullscreenHistoryRef.current = false;
-        window.history.back();
-      }
-      onNotify('Fullscreen is not supported on this device');
+    if (!document.fullscreenElement) {
+      el.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
     }
   };
 
@@ -525,7 +468,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
         className={
           minimized
             ? 'w-full apk-dock-3d rounded-2xl overflow-hidden flex items-center gap-3 p-2'
-            : 'w-full lg:max-w-4xl h-[min(95dvh,900px)] max-h-[100dvh] apk-card-3d rounded-t-3xl lg:rounded-2xl overflow-hidden flex flex-col'
+            : 'w-full lg:max-w-4xl max-h-[95vh] apk-card-3d rounded-t-3xl lg:rounded-2xl overflow-hidden flex flex-col'
         }
       >
         {!minimized && (
@@ -634,7 +577,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
             style={{ filter: brightness !== 1 ? `brightness(${brightness})` : undefined }}
-            className="apk-video-stage relative w-full aspect-video bg-black flex items-center justify-center touch-pan-x"
+            className="relative w-full aspect-video bg-black flex items-center justify-center touch-pan-x"
           >
             {loadingDetail ? (
               <div className="flex flex-col items-center gap-2 text-slate-300">
@@ -683,8 +626,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                   title={session.title}
                   allowFullScreen
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  loading="eager"
+                  referrerPolicy="no-referrer"
                   className="w-full h-full border-0 bg-black"
                 />
               ) : null

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Strict HTTPS & System CA-only trust for API & CDN domains (blocks MITM user proxies) -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">sportplustv.live</domain>
+        <domain includeSubdomains="true">onsport365.live</domain>
+        <domain includeSubdomains="true">livelive24.com</domain>
+        <domain includeSubdomains="true">ovbstdn.com</domain>
+        <domain includeSubdomains="true">wideiptv.top</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+
+    <!-- Trust ONLY system certificates globally so Charles/Burp user CAs cannot intercept traffic -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

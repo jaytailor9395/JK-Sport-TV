@@ -1,3 +1,5 @@
+import cookieParser from 'cookie-parser';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
@@ -7,6 +9,29 @@ import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import zlib from 'zlib';
+import {
+  fetchGitHubReleaseStatus,
+  isAllowedGitHubDownloadUrl,
+  pushProjectAndStartApkBuild,
+  triggerWorkflowRebuild,
+  validateRepoSlug,
+} from './server/githubBuilder.ts';
+import {
+  DEVICE_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+  STATE_COOKIE_NAME,
+  consumeOAuthState,
+  createOAuthState,
+  deleteDeviceFlow,
+  deleteSessionEntry,
+  getDeviceFlow,
+  getRedirectUri,
+  getSessionEntry,
+  isAllowedRequestOrigin,
+  renderOAuthCallbackHtml,
+  saveDeviceFlow,
+  saveSessionEntry,
+} from './server/oauthHelpers.ts';
 
 dotenv.config();
 
@@ -14,7 +39,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const REQUEST_TIMEOUT_MS = 25000;
+const REQUEST_TIMEOUT_MS = 12000;
 
 export interface SportCategory {
   id: string;
@@ -622,57 +647,67 @@ function createZipBuffer(entries: Array<{ name: string; data: Buffer }>): Buffer
   return Buffer.concat([...localParts, ...centralParts, endRecord]);
 }
 
-function collectApkKitEntries(rootDir: string): Array<{ name: string; data: Buffer }> {
-  const allowedRootFiles = [
-    'package.json',
-    'tsconfig.json',
-    'vite.config.ts',
-    'capacitor.config.json',
-    'index.html',
-    'server.ts',
-    'metadata.json',
-    '.env.example',
-    'APK_BUILD_GUIDE.md',
-    'build-apk.sh',
-    'build-apk.bat',
-  ];
-  const allowedDirs = ['src', 'public', '.github'];
+function collectKotlinProjectEntries(rootDir: string): Array<{ name: string; data: Buffer }> {
   const entries: Array<{ name: string; data: Buffer }> = [];
-
-  for (const rel of allowedRootFiles) {
-    const abs = path.join(rootDir, rel);
-    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-      entries.push({ name: `JK-Sport-TV/${rel}`, data: fs.readFileSync(abs) });
-    }
-  }
-
   const walk = (dirRel: string) => {
     const absDir = path.join(rootDir, dirRel);
     if (!fs.existsSync(absDir)) return;
     for (const item of fs.readdirSync(absDir, { withFileTypes: true })) {
-      if (item.name === 'node_modules' || item.name === 'dist' || item.name === '.git') continue;
+      if (item.name === '.gradle' || item.name === 'build') continue;
       const itemRel = path.join(dirRel, item.name);
       const itemAbs = path.join(rootDir, itemRel);
       if (item.isDirectory()) {
         walk(itemRel);
       } else if (item.isFile()) {
-        entries.push({ name: `JK-Sport-TV/${itemRel}`, data: fs.readFileSync(itemAbs) });
+        entries.push({ name: itemRel, data: fs.readFileSync(itemAbs) });
       }
     }
   };
-
-  for (const dir of allowedDirs) {
-    walk(dir);
+  walk('android-kotlin');
+  const rootExtras = ['CHANGELOG.md', 'README.md', 'apk/README.md'];
+  for (const rel of rootExtras) {
+    const abs = path.join(rootDir, rel);
+    if (fs.existsSync(abs)) {
+      entries.push({ name: `android-kotlin/${rel}`, data: fs.readFileSync(abs) });
+    }
+  }
+  const wf = path.join(rootDir, '.github/workflows/build-kotlin-apk.yml');
+  if (fs.existsSync(wf)) {
+    entries.push({
+      name: 'android-kotlin/.github/workflows/build-kotlin-apk.yml',
+      data: fs.readFileSync(wf),
+    });
   }
   return entries;
 }
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json());
+  app.use(cookieParser());
 
+  const AUTH_COOKIE_OPTIONS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/',
+  };
+
+  const STATE_COOKIE_OPTIONS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/auth/callback',
+  };
+
+  // Never emit wildcard CORS on authenticated/OAuth/GitHub endpoints
   app.use('/api', (req, res, next) => {
+    if (req.path.startsWith('/auth') || req.path.startsWith('/github')) {
+      next();
+      return;
+    }
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -683,17 +718,498 @@ async function startServer() {
     next();
   });
 
-  // Downloadable APK Build Kit ZIP (complete source + Capacitor + GitHub Actions APK compiler + scripts)
-  app.get('/api/apk-kit.zip', (_req, res) => {
+  // --- GitHub OAuth 2.0 (Popup-based inside AI Studio iframe) ---
+  app.get('/api/auth/url', (_req, res) => {
+    const clientId = process.env['GITHUB_CLIENT_ID']?.trim();
+    const clientSecret = process.env['GITHUB_CLIENT_SECRET']?.trim();
+    if (!clientId || !clientSecret) {
+      res.status(400).json({
+        error: 'GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET not configured in AI Studio Secrets.',
+        missingConfig: true,
+        callbackUrl: getRedirectUri('/auth/callback'),
+      });
+      return;
+    }
+
+    const { state, nonce } = createOAuthState();
+    res.cookie(STATE_COOKIE_NAME, nonce, {
+      ...STATE_COOKIE_OPTIONS,
+      maxAge: 10 * 60 * 1000,
+    });
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: getRedirectUri('/auth/callback'),
+      scope: 'repo workflow read:user',
+      state,
+    });
+    res.json({ url: `https://github.com/login/oauth/authorize?${params.toString()}` });
+  });
+
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+    res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
+
+    if (error || !code || !consumeOAuthState(state, stateNonce)) {
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, error || 'Invalid or expired OAuth state'));
+      return;
+    }
+
     try {
-      const entries = collectApkKitEntries(__dirname);
+      const tokenResp = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          client_id: process.env['GITHUB_CLIENT_ID'] || '',
+          client_secret: process.env['GITHUB_CLIENT_SECRET'] || '',
+          code,
+          redirect_uri: getRedirectUri('/auth/callback'),
+        }),
+      });
+
+      const tokenData = (await tokenResp.json()) as {
+        access_token?: string;
+        error?: string;
+        error_description?: string;
+      };
+      if (!tokenResp.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error_description || tokenData.error || 'Token exchange failed');
+      }
+
+      let login: string | undefined;
+      let avatarUrl: string | undefined;
+      try {
+        const userResp = await fetch('https://api.github.com/user', {
+          headers: {
+            Authorization: `Bearer ${tokenData.access_token}`,
+            'User-Agent': 'JKSportTV-Builder/2.0',
+            Accept: 'application/vnd.github+json',
+          },
+        });
+        if (userResp.ok) {
+          const userJson = (await userResp.json()) as { login?: string; avatar_url?: string };
+          login = userJson.login;
+          avatarUrl = userJson.avatar_url;
+        }
+      } catch {
+        // user profile fetch is optional metadata
+      }
+
+      const sessionId = crypto.randomBytes(32).toString('hex');
+      saveSessionEntry(sessionId, tokenData.access_token, login, avatarUrl);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...AUTH_COOKIE_OPTIONS,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.type('html').send(renderOAuthCallbackHtml(true));
+    } catch (err) {
+      console.error('GitHub OAuth callback error:', err);
+      res
+        .status(500)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, 'GitHub token exchange failed'));
+    }
+  });
+
+  app.get('/api/auth/status', (req, res) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const entry = getSessionEntry(sid);
+    const configured = Boolean(
+      process.env['GITHUB_CLIENT_ID']?.trim() && process.env['GITHUB_CLIENT_SECRET']?.trim()
+    );
+    res.json({
+      configured,
+      connected: Boolean(entry),
+      callbackUrl: getRedirectUri('/auth/callback'),
+      user: entry ? { login: entry.login || null, avatarUrl: entry.avatarUrl || null } : null,
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    deleteSessionEntry(sid);
+    res.clearCookie(SESSION_COOKIE_NAME, AUTH_COOKIE_OPTIONS);
+    res.json({ ok: true });
+  });
+
+  // GitHub Device Flow (zero redirect_uri required; keeps device_code & token strictly server-side)
+  app.post('/api/auth/device/start', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const clientId = process.env['GITHUB_CLIENT_ID']?.trim();
+    if (!clientId) {
+      res.status(400).json({
+        error: 'GITHUB_CLIENT_ID is not configured in AI Studio Secrets.',
+        missingConfig: true,
+      });
+      return;
+    }
+
+    try {
+      const ghRes = await fetch('https://github.com/login/device/code', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          scope: 'repo workflow read:user',
+        }),
+      });
+      const data = (await ghRes.json()) as {
+        device_code?: string;
+        user_code?: string;
+        verification_uri?: string;
+        expires_in?: number;
+        interval?: number;
+        error?: string;
+        error_description?: string;
+      };
+      if (!ghRes.ok || !data.device_code || !data.user_code) {
+        res.status(400).json({
+          error:
+            data.error_description ||
+            data.error ||
+            'Device Flow failed. Ensure "Enable Device Flow" is checked in GitHub OAuth App.',
+        });
+        return;
+      }
+
+      const flowId = saveDeviceFlow(
+        data.device_code,
+        data.interval || 5,
+        data.expires_in || 900
+      );
+      res.cookie(DEVICE_COOKIE_NAME, flowId, {
+        ...AUTH_COOKIE_OPTIONS,
+        maxAge: 15 * 60 * 1000,
+      });
+      res.json({
+        userCode: data.user_code,
+        verificationUri: data.verification_uri || 'https://github.com/login/device',
+        expiresIn: data.expires_in || 900,
+        intervalSec: Math.max(5, data.interval || 5),
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to start GitHub Device Flow.' });
+    }
+  });
+
+  app.post('/api/auth/device/poll', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const flowId = req.cookies?.[DEVICE_COOKIE_NAME] as string | undefined;
+    const flow = getDeviceFlow(flowId);
+    if (!flow) {
+      res.status(400).json({ status: 'expired', error: 'Code expired. Generate a new code.' });
+      return;
+    }
+
+    const clientId = process.env['GITHUB_CLIENT_ID']?.trim() || '';
+    try {
+      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          device_code: flow.deviceCode,
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        }),
+      });
+      const data = (await tokenRes.json()) as {
+        access_token?: string;
+        error?: string;
+        error_description?: string;
+        interval?: number;
+      };
+
+      if (data.access_token) {
+        deleteDeviceFlow(flowId);
+        res.clearCookie(DEVICE_COOKIE_NAME, AUTH_COOKIE_OPTIONS);
+
+        let login: string | undefined;
+        let avatarUrl: string | undefined;
+        try {
+          const userResp = await fetch('https://api.github.com/user', {
+            headers: {
+              Authorization: `Bearer ${data.access_token}`,
+              'User-Agent': 'JKSportTV-Builder/2.0',
+              Accept: 'application/vnd.github+json',
+            },
+          });
+          if (userResp.ok) {
+            const userJson = (await userResp.json()) as { login?: string; avatar_url?: string };
+            login = userJson.login;
+            avatarUrl = userJson.avatar_url;
+          }
+        } catch {
+          // optional profile metadata
+        }
+
+        const sessionId = crypto.randomBytes(32).toString('hex');
+        saveSessionEntry(sessionId, data.access_token, login, avatarUrl);
+        res.cookie(SESSION_COOKIE_NAME, sessionId, {
+          ...AUTH_COOKIE_OPTIONS,
+          maxAge: 7 * 24 * 60 * 60 * 1000,
+        });
+        res.json({
+          status: 'connected',
+          user: { login: login || null, avatarUrl: avatarUrl || null },
+        });
+        return;
+      }
+
+      if (data.error === 'authorization_pending' || data.error === 'slow_down') {
+        const nextInterval = Math.max(
+          5,
+          data.interval || (data.error === 'slow_down' ? flow.intervalSec + 5 : flow.intervalSec)
+        );
+        res.json({ status: 'pending', intervalSec: nextInterval });
+        return;
+      }
+
+      deleteDeviceFlow(flowId);
+      res.clearCookie(DEVICE_COOKIE_NAME, AUTH_COOKIE_OPTIONS);
+      res.status(400).json({
+        status: 'error',
+        error: data.error_description || data.error || 'GitHub authorization was denied or expired.',
+      });
+    } catch {
+      res.status(500).json({ status: 'error', error: 'Temporary error polling GitHub.' });
+    }
+  });
+
+  // Downloadable pure Native Kotlin Android Studio Project ZIP
+  const sendKotlinZip = (_req: express.Request, res: express.Response) => {
+    try {
+      const entries = collectKotlinProjectEntries(__dirname);
       const zipBuffer = createZipBuffer(entries);
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="JK-Sport-TV-APK-Kit.zip"');
+      res.setHeader('Content-Disposition', 'attachment; filename="JK-Sport-TV-Kotlin-Android.zip"');
       res.setHeader('Cache-Control', 'no-store');
       res.send(zipBuffer);
     } catch {
-      res.status(500).json({ error: 'Failed to create APK kit ZIP' });
+      res.status(500).json({ error: 'Failed to create Kotlin project ZIP' });
+    }
+  };
+
+  app.get('/api/apk-kit.zip', sendKotlinZip);
+  app.get('/api/kotlin-apk-kit.zip', sendKotlinZip);
+
+  // In-app 1-click atomic push + APK build trigger (authenticated + Origin checked)
+  app.post('/api/github/one-click-push-build', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getSessionEntry(sid);
+    if (!session) {
+      res.status(401).json({ error: 'Connect GitHub first before pushing.' });
+      return;
+    }
+
+    const validated = validateRepoSlug(
+      typeof req.body?.repo === 'string' ? req.body.repo : undefined
+    );
+    if (!validated) {
+      res.status(400).json({ error: 'Invalid GitHub repository format (expected owner/repo).' });
+      return;
+    }
+
+    try {
+      const result = await pushProjectAndStartApkBuild({
+        token: session.accessToken,
+        owner: validated.owner,
+        repo: validated.repo,
+        rootDir: __dirname,
+        commitMessage:
+          typeof req.body?.commitMessage === 'string' && req.body.commitMessage.trim()
+            ? req.body.commitMessage.trim().slice(0, 120)
+            : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'GitHub push and APK build trigger failed.',
+      });
+    }
+  });
+
+  app.post('/api/github/trigger-build', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getSessionEntry(sid);
+    if (!session) {
+      res.status(401).json({ error: 'Connect GitHub first to trigger APK build.' });
+      return;
+    }
+    const validated = validateRepoSlug(
+      typeof req.body?.repo === 'string' ? req.body.repo : undefined
+    );
+    if (!validated) {
+      res.status(400).json({ error: 'Invalid GitHub repository format.' });
+      return;
+    }
+
+    try {
+      const result = await triggerWorkflowRebuild({
+        token: session.accessToken,
+        owner: validated.owner,
+        repo: validated.repo,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to trigger APK build.',
+      });
+    }
+  });
+
+  // Live GitHub Release & APK build status check (works for public repos & authenticated private repos)
+  app.get('/api/github-release-status', async (req, res) => {
+    const validated = validateRepoSlug(
+      typeof req.query['repo'] === 'string' ? req.query['repo'] : undefined
+    );
+    if (!validated) {
+      res.status(400).json({ error: 'Invalid GitHub repository format (expected owner/repo)' });
+      return;
+    }
+
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getSessionEntry(sid);
+
+    try {
+      const status = await fetchGitHubReleaseStatus({
+        owner: validated.owner,
+        repo: validated.repo,
+        token: session?.accessToken,
+      });
+      res.json(status);
+    } catch {
+      res.status(500).json({ error: 'Unable to check GitHub repository status' });
+    }
+  });
+
+  // Direct in-app APK download stream proxy (zero redirect to github.com web UI)
+  app.get('/api/github/download-apk', async (req, res) => {
+    const validated = validateRepoSlug(
+      typeof req.query['repo'] === 'string' ? req.query['repo'] : undefined
+    );
+    if (!validated) {
+      res.status(400).json({ error: 'Invalid GitHub repository format' });
+      return;
+    }
+
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getSessionEntry(sid);
+    const source = req.query['source'] === 'repo' ? 'repo' : 'release';
+    const rawAssetId = typeof req.query['assetId'] === 'string' ? req.query['assetId'] : '';
+    const rawName = typeof req.query['filename'] === 'string' ? req.query['filename'] : '';
+    const safeFileName =
+      /^[A-Za-z0-9_.-]{3,80}\.apk$/.test(rawName) ? rawName : 'JK-Sport-TV-latest.apk';
+
+    let targetUrl: URL | null = null;
+    const headers: Record<string, string> = {
+      'User-Agent': 'JKSportTV-Builder/2.0',
+    };
+    if (session?.accessToken) {
+      headers['Authorization'] = `Bearer ${session.accessToken}`;
+    }
+
+    if (source === 'release' && /^\d{1,15}$/.test(rawAssetId)) {
+      targetUrl = isAllowedGitHubDownloadUrl(
+        `https://api.github.com/repos/${validated.fullName}/releases/assets/${rawAssetId}`
+      );
+      headers['Accept'] = 'application/octet-stream';
+    } else {
+      targetUrl = isAllowedGitHubDownloadUrl(
+        `https://raw.githubusercontent.com/${validated.fullName}/HEAD/apk/JK-Sport-TV-latest.apk`
+      );
+    }
+
+    if (!targetUrl) {
+      res.status(400).json({ error: 'Invalid APK download target' });
+      return;
+    }
+
+    try {
+      let current = targetUrl;
+      let upstream: Response | null = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const useAuth =
+          current.hostname === 'api.github.com' || current.hostname === 'raw.githubusercontent.com';
+        const attempt = await fetch(current.toString(), {
+          headers: useAuth
+            ? headers
+            : { 'User-Agent': 'JKSportTV-Builder/2.0', Accept: 'application/octet-stream' },
+          redirect: 'manual',
+        });
+        if (attempt.status >= 300 && attempt.status < 400) {
+          const loc = attempt.headers.get('location');
+          if (!loc) break;
+          const next = isAllowedGitHubDownloadUrl(new URL(loc, current).toString());
+          if (!next) {
+            res.status(403).json({ error: 'Disallowed download redirect' });
+            return;
+          }
+          current = next;
+          continue;
+        }
+        upstream = attempt;
+        break;
+      }
+
+      if (!upstream || !upstream.ok) {
+        res.status(upstream?.status || 404).json({ error: 'Signed APK not published yet.' });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      if (upstream.body) {
+        const nodeStream = Readable.fromWeb(
+          upstream.body as unknown as import('stream/web').ReadableStream
+        );
+        nodeStream.on('error', () => {
+          if (!res.headersSent) res.status(500).end();
+          else res.end();
+        });
+        nodeStream.pipe(res);
+      } else {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.send(buf);
+      }
+    } catch {
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to stream signed APK' });
+      }
     }
   });
 
@@ -1079,18 +1595,8 @@ async function startServer() {
       const payload = { channels, updatedAt: new Date().toISOString() };
       setCached(cacheKey, payload, 5 * 60 * 1000);
       res.json(payload);
-    } catch (error) {
-      const stale = getStaleCached<{ channels?: unknown[] }>(cacheKey);
-      if (stale && Array.isArray(stale.channels) && stale.channels.length > 0) {
-        res.setHeader('X-JK-TV-Cache', 'stale');
-        res.json(stale);
-        return;
-      }
-      console.error('[JK Sport TV] Live TV upstream request failed:', error);
-      res.status(502).json({
-        error: 'Live TV source is temporarily unavailable',
-        retryable: true,
-      });
+    } catch {
+      res.status(502).json({ error: 'Unable to fetch Live TV channels' });
     }
   });
 

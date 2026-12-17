@@ -173,3 +173,117 @@ export function clearMediaSession(): void {
     // ignore
   }
 }
+
+export interface SuggestedMatch {
+  match: MatchItem;
+  reason: string;
+  priority: number;
+}
+
+const MAJOR_EVENT_RE =
+  /\b(grand slam|atp|wta|wimbledon|us open|roland garros|australian open|ipl|icc|world cup|t20|odi|premier league|champions league|la liga|serie a|bundesliga|nba|ufc|main event|pdc)\b/i;
+
+export function getSuggestedMatches(
+  pool: MatchItem[],
+  favorites: string[],
+  savedIds: Set<string>,
+  limit = 8
+): SuggestedMatch[] {
+  const now = Date.now();
+  const seen = new Set<string>();
+  const scored: SuggestedMatch[] = [];
+
+  for (const m of pool) {
+    if (seen.has(m.id) || m.status === 'ended') continue;
+    seen.add(m.id);
+
+    let priority = 0;
+    let reason = 'Top Pick';
+
+    const isFav = matchesFavoriteQuery(m, favorites);
+    const isSaved = savedIds.has(m.id);
+    const isMajor = MAJOR_EVENT_RE.test(`${m.tournament} ${m.title}`);
+
+    const hNum = Number(m.homeScore);
+    const aNum = Number(m.awayScore);
+    const isClose =
+      m.status === 'live' &&
+      !Number.isNaN(hNum) &&
+      !Number.isNaN(aNum) &&
+      Math.abs(hNum - aNum) <= 1;
+
+    const startMs = Date.parse(m.startIso);
+    const minsUntil = Number.isNaN(startMs) ? 9999 : (startMs - now) / 60000;
+    const isStartingSoon = m.status === 'upcoming' && minsUntil >= -10 && minsUntil <= 120;
+
+    if (isFav) {
+      priority += 120;
+      reason = 'Favorite';
+    } else if (isSaved) {
+      priority += 95;
+      reason = 'Saved Pick';
+    } else if (isMajor && m.status === 'live') {
+      priority += 90;
+      reason = 'Big Live Match';
+    } else if (isClose) {
+      priority += 80;
+      reason = 'Close Thriller';
+    } else if (m.status === 'live') {
+      priority += 65;
+      reason = 'Live Now';
+    } else if (isMajor) {
+      priority += 50;
+      reason = 'Top Event';
+    } else if (isStartingSoon) {
+      priority += 40;
+      reason = 'Starting Soon';
+    } else {
+      priority += 10;
+    }
+
+    if (m.status === 'live') priority += 20;
+    if (isMajor) priority += 15;
+    if (isClose) priority += 10;
+
+    scored.push({ match: m, reason, priority });
+  }
+
+  scored.sort((a, b) => b.priority - a.priority);
+  return scored.slice(0, limit);
+}
+
+export function getSmartSearchSuggestions(
+  pool: MatchItem[],
+  favorites: string[],
+  query: string,
+  limit = 6
+): string[] {
+  const q = query.trim().toLowerCase();
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+
+  const push = (val: string) => {
+    const clean = val.trim();
+    const key = clean.toLowerCase();
+    if (!clean || clean.length < 2 || seen.has(key)) return;
+    if (q && !key.includes(q)) return;
+    seen.add(key);
+    candidates.push(clean);
+  };
+
+  for (const fav of favorites) push(fav);
+
+  const liveFirst = [...pool].sort((a, b) =>
+    a.status === b.status ? 0 : a.status === 'live' ? -1 : 1
+  );
+
+  for (const m of liveFirst) {
+    if (candidates.length >= limit * 2) break;
+    const tourShort = m.tournament.split('.')[0]?.trim() || m.tournament;
+    if (tourShort.length <= 28) push(tourShort);
+    if (m.homeName && m.homeName !== 'Home') push(m.homeName);
+    if (m.awayName && m.awayName !== 'Away') push(m.awayName);
+  }
+
+  return candidates.slice(0, limit);
+}

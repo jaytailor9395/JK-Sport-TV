@@ -1,7 +1,6 @@
 import {
   BellRing,
   Bookmark,
-  Download,
   Eye,
   EyeOff,
   Flame,
@@ -18,6 +17,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   Star,
   Sun,
   Tv,
@@ -36,8 +36,6 @@ import { SpotlightCarousel } from './components/SpotlightCarousel';
 import { StreamPlayerModal } from './components/StreamPlayerModal';
 import { TeamBadge } from './components/TeamBadge';
 import { TournamentGroup } from './components/TournamentGroup';
-import { WelcomeOnboarding } from './components/WelcomeOnboarding';
-import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import {
   type AppSettings,
   type AppTab,
@@ -54,13 +52,10 @@ import {
 } from './types';
 import { fetchApiJson } from './utils/api';
 import {
-  fetchDirectFeatured,
-  fetchDirectMatches,
-  fetchDirectSelectedMatches,
-  fetchDirectSports,
-  fetchDirectTvChannels,
-} from './utils/nativeUpstream';
-import { matchesFavoriteQuery } from './utils/sportHelpers';
+  getSmartSearchSuggestions,
+  getSuggestedMatches,
+  matchesFavoriteQuery,
+} from './utils/sportHelpers';
 
 const SAVED_STORAGE_KEY = 'arena24_saved_matches_v1';
 const ENABLED_SPORTS_KEY = 'arena24_enabled_sports_v1';
@@ -309,14 +304,23 @@ export default function App() {
 
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
   const [playerMinimized, setPlayerMinimized] = useState(false);
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
-  const [copiedCmd, setCopiedCmd] = useState(false);
-
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const isOnline = useOnlineStatus();
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const mainRef = useRef<HTMLElement | null>(null);
   const lastSyncMsRef = useRef<number>(Date.now());
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -429,8 +433,7 @@ export default function App() {
   const loadSportsSummary = useCallback(async (force = false) => {
     try {
       const data = await fetchApiJson<{ categories?: SportSummary[] }>(
-        `/api/sports${force ? '?refresh=1' : ''}`,
-        fetchDirectSports
+        `/api/sports${force ? '?refresh=1' : ''}`
       );
       if (Array.isArray(data.categories) && data.categories.length > 0) {
         setSports(data.categories);
@@ -454,11 +457,7 @@ export default function App() {
             : `/api/matches/${encodeURIComponent(sportScope)}${
                 refreshParam ? `?${refreshParam}` : ''
               }`;
-        const data = await fetchApiJson<{ items?: MatchItem[] }>(path, () =>
-          sportScope === 'all'
-            ? fetchDirectSelectedMatches(enabledList)
-            : fetchDirectMatches(sportScope)
-        );
+        const data = await fetchApiJson<{ items?: MatchItem[] }>(path);
         const loaded = Array.isArray(data.items) ? data.items : [];
         setMatches(loaded);
         if (sportScope === 'all' || enabledList.length === 1) {
@@ -467,9 +466,7 @@ export default function App() {
           const allPath = `/api/matches/selected?sports=${encodeURIComponent(
             enabledList.join(',')
           )}${refreshParam ? `&${refreshParam}` : ''}`;
-          fetchApiJson<{ items?: MatchItem[] }>(allPath, () =>
-            fetchDirectSelectedMatches(enabledList)
-          )
+          fetchApiJson<{ items?: MatchItem[] }>(allPath)
             .then((allData) => {
               if (allData && Array.isArray(allData.items)) {
                 setAllEnabledMatches(allData.items);
@@ -493,8 +490,7 @@ export default function App() {
   const loadFeatured = useCallback(async (force = false) => {
     try {
       const data = await fetchApiJson<{ items?: FeaturedEvent[] }>(
-        `/api/featured${force ? '?refresh=1' : ''}`,
-        fetchDirectFeatured
+        `/api/featured${force ? '?refresh=1' : ''}`
       );
       if (Array.isArray(data.items)) {
         setFeaturedEvents(data.items);
@@ -509,8 +505,7 @@ export default function App() {
     setTvError(null);
     try {
       const data = await fetchApiJson<{ channels?: TvChannel[] }>(
-        `/api/tv${force ? '?refresh=1' : ''}`,
-        fetchDirectTvChannels
+        `/api/tv${force ? '?refresh=1' : ''}`
       );
       setTvChannels(Array.isArray(data.channels) ? data.channels : []);
     } catch {
@@ -840,6 +835,17 @@ export default function App() {
     return out.slice(0, 6);
   }, [settings.favoritesEnabled, favoriteNames, allEnabledMatches, matches]);
 
+  // Pro Suggested Matches ranked across Favorites, Live Thrillers, Big Events & Kickoffs
+  const suggestedMatches = useMemo(() => {
+    const pool = filteredMatches.length > 0 ? filteredMatches : allEnabledMatches;
+    return getSuggestedMatches(pool, favoriteNames, savedIds, 8);
+  }, [filteredMatches, allEnabledMatches, favoriteNames, savedIds]);
+
+  const smartSearchPills = useMemo(() => {
+    const pool = allEnabledMatches.length > 0 ? allEnabledMatches : matches;
+    return getSmartSearchSuggestions(pool, favoriteNames, searchQuery, 6);
+  }, [allEnabledMatches, matches, favoriteNames, searchQuery]);
+
   const allCategoryLiveMatches = useMemo(() => {
     const enabledSet = new Set(enabledSports);
     const source = allEnabledMatches.length > 0 ? allEnabledMatches : matches;
@@ -1091,14 +1097,6 @@ export default function App() {
     return visibleSports.find((s) => s.id === selectedSport)?.label || 'Live Matches';
   }, [selectedSport, enabledSports.length, visibleSports]);
 
-  const apkCommands = `npm install @capacitor/core @capacitor/cli @capacitor/android\nnpm run build\nnpx cap init "JK Sport TV" com.jksporttv.live --web-dir=dist\nnpx cap add android\nnpx cap sync android\nnpx cap open android`;
-
-  const handleCopyApkCommands = () => {
-    navigator.clipboard?.writeText(apkCommands).catch(() => {});
-    setCopiedCmd(true);
-    window.setTimeout(() => setCopiedCmd(false), 2000);
-  };
-
   const navItems: Array<{ id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'matches', label: 'Matches', icon: Flame },
     { id: 'tv', label: 'Live TV', icon: Tv },
@@ -1159,7 +1157,7 @@ export default function App() {
                   JK Sport TV
                 </div>
                 <div className="text-[10px] font-mono uppercase tracking-widest text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
-                  Live Sports APK
+                  Kotlin Studio &amp; Live
                 </div>
               </div>
             </button>
@@ -1205,23 +1203,12 @@ export default function App() {
               <RefreshCw className={`w-3.5 h-3.5 ${loadingMatches ? 'animate-spin' : ''}`} />
               <span>Sync</span>
             </button>
-
-            {isInstallable && !isInstalled && (
-              <button
-                type="button"
-                onClick={install}
-                className="apk-btn-emerald-3d min-h-[42px] px-4 rounded-xl text-slate-950 text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Install APK</span>
-              </button>
-            )}
           </div>
         </div>
       </header>
 
       {/* Mobile Native 3D Android APK Top App Bar */}
-      <header className="lg:hidden shrink-0 z-30 apk-bar-3d backdrop-blur-md apk-mobile-safe-top">
+      <header className="lg:hidden shrink-0 z-30 apk-bar-3d backdrop-blur-md">
         <div className="px-3.5 h-15 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -1253,16 +1240,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {isInstallable && !isInstalled && (
-              <button
-                type="button"
-                onClick={install}
-                className="apk-btn-emerald-3d min-h-[40px] px-3 rounded-xl text-slate-950 text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>APK</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => setMobileSearchOpen((s) => !s)}
@@ -1787,6 +1764,131 @@ export default function App() {
               </div>
             )}
 
+            {/* Smart Search Quick Suggestions (live tournaments, teams & favorites) */}
+            {smartSearchPills.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0">
+                  <Sparkles className="w-3 h-3 text-emerald-500" />
+                  <span>Quick Picks</span>
+                </span>
+                {smartSearchPills.map((term) => {
+                  const active = searchQuery.toLowerCase() === term.toLowerCase();
+                  return (
+                    <button
+                      key={term}
+                      type="button"
+                      onClick={() => setSearchQuery(active ? '' : term)}
+                      className={`min-h-[32px] px-3 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'apk-btn-emerald-3d text-slate-950'
+                          : 'apk-btn-3d text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {term}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Pro Suggested Matches Strip (Before Match Schedule List) */}
+            {suggestedMatches.length > 0 && (
+              <section aria-label="Suggested matches for you" className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display text-lg font-bold tracking-wide text-slate-900 dark:text-white flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-500" />
+                    <span>Suggested For You</span>
+                  </h2>
+                  <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
+                    Top {suggestedMatches.length} Pro Picks
+                  </span>
+                </div>
+
+                <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1">
+                  {suggestedMatches.map(({ match: m, reason }) => {
+                    const isLive = m.status === 'live';
+                    return (
+                      <div
+                        key={`sug-${m.id}`}
+                        className="apk-card-3d rounded-2xl p-3.5 min-w-[265px] max-w-[295px] shrink-0 flex flex-col justify-between gap-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
+                            <Sparkles className="w-2.5 h-2.5" />
+                            <span>{reason}</span>
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono font-bold flex items-center gap-1 ${
+                              isLive ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {isLive && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                            )}
+                            <span>{m.clockLabel || m.sportLabel}</span>
+                          </span>
+                        </div>
+
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {m.sportLabel} · {m.tournament}
+                        </div>
+
+                        <div className="flex flex-col gap-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <TeamBadge name={m.homeName} logoUrl={m.homeLogo} size="sm" />
+                              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                {m.homeName}
+                              </span>
+                            </div>
+                            <span className="font-mono font-bold text-xs text-slate-900 dark:text-emerald-400 shrink-0">
+                              {m.homeScore}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <TeamBadge name={m.awayName} logoUrl={m.awayLogo} size="sm" />
+                              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                {m.awayName}
+                              </span>
+                            </div>
+                            <span className="font-mono font-bold text-xs text-slate-900 dark:text-emerald-400 shrink-0">
+                              {m.awayScore}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleFavoriteName(m.homeName)}
+                            className="apk-btn-3d min-h-[34px] px-2.5 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Star
+                              className={`w-3 h-3 ${
+                                matchesFavoriteQuery(m, favoriteNames)
+                                  ? 'fill-amber-400 text-amber-400'
+                                  : 'text-slate-400'
+                              }`}
+                            />
+                            <span>Follow</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openMatchPlayer(m)}
+                            className="apk-btn-emerald-3d min-h-[34px] px-3.5 rounded-xl text-slate-950 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>Watch</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* Schedule Section Header */}
             <div className="flex items-center justify-between gap-3 pt-1">
               <h2 className="font-display text-lg font-bold tracking-wide text-slate-900 dark:text-slate-200">
@@ -2079,15 +2181,6 @@ export default function App() {
             }
             onClearReminders={() => setReminders([])}
             onEnableBrowserNotifications={handleEnableBrowserNotifications}
-            isInstallable={isInstallable}
-            isInstalled={isInstalled}
-            isIOS={isIOS}
-            onInstallApp={install}
-            showIOSGuide={showIOSGuide}
-            onToggleIOSGuide={() => setShowIOSGuide((s) => !s)}
-            apkCommands={apkCommands}
-            copiedCmd={copiedCmd}
-            onCopyApkCommands={handleCopyApkCommands}
           />
         )}
       </main>
@@ -2125,8 +2218,6 @@ export default function App() {
           );
         })}
       </nav>
-
-      <WelcomeOnboarding />
 
       {/* Transient Toast Pill */}
       <AnimatePresence>
@@ -2327,21 +2418,8 @@ export default function App() {
               </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] flex flex-col gap-2">
-                {isInstallable && !isInstalled && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerOpen(false);
-                      install();
-                    }}
-                    className="apk-btn-emerald-3d min-h-[44px] px-4 rounded-xl text-slate-950 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Install JK Sport TV APK</span>
-                  </button>
-                )}
                 <div className="text-[11px] text-center text-slate-500 dark:text-slate-400">
-                  JK Sport TV · Direct Ad-Free Engine
+                  JK Sport TV · Kotlin Native &amp; Live Engine
                 </div>
               </div>
             </motion.aside>

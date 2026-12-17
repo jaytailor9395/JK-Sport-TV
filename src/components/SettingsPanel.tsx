@@ -4,15 +4,20 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Flame,
+  GitBranch,
   Hand,
   Headphones,
+  KeyRound,
   LayoutGrid,
+  LogOut,
   Mic,
   Moon,
   PictureInPicture,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -23,11 +28,12 @@ import {
   Sun,
   Trash2,
   Tv,
+  Upload,
   Wifi,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   AppSettings,
   MatchItem,
@@ -39,7 +45,8 @@ import type {
 } from '../types';
 import { LiveLineupOrganizer } from './LiveLineupOrganizer';
 import { SportIcon } from './SportIcon';
-import { apiUrl, getStoredApkServerUrl, setCustomApiBaseUrl } from '../utils/api';
+import { apiUrl } from '../utils/api';
+import { isTrustedOAuthOrigin } from '../utils/oauthOrigin';
 
 export type FrontStreamOption = 'off' | '1' | '2' | '3' | '4' | '6' | 'auto';
 type SettingsSubTab = 'player' | 'sports' | 'alerts' | 'app';
@@ -78,15 +85,6 @@ interface SettingsPanelProps {
   onRemoveReminder: (matchId: string) => void;
   onClearReminders: () => void;
   onEnableBrowserNotifications: () => void;
-  isInstallable: boolean;
-  isInstalled: boolean;
-  isIOS: boolean;
-  onInstallApp: () => void;
-  showIOSGuide: boolean;
-  onToggleIOSGuide: () => void;
-  apkCommands: string;
-  copiedCmd: boolean;
-  onCopyApkCommands: () => void;
 }
 
 const LAYOUT_OPTIONS: Array<{ id: MultiViewLayout; label: string; desc: string }> = [
@@ -190,35 +188,418 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRemoveReminder,
   onClearReminders,
   onEnableBrowserNotifications,
-  isInstallable,
-  isInstalled,
-  isIOS,
-  onInstallApp,
-  showIOSGuide,
-  onToggleIOSGuide,
-  apkCommands,
-  copiedCmd,
-  onCopyApkCommands,
 }) => {
   const [subTab, setSubTab] = useState<SettingsSubTab>('player');
   const [favInput, setFavInput] = useState('');
-  const [apiBaseInput, setApiBaseInput] = useState(() => getStoredApkServerUrl());
-  const [apiBaseSaved, setApiBaseSaved] = useState(false);
+  const [copiedGradleCmd, setCopiedGradleCmd] = useState(false);
+  const [copiedCallback, setCopiedCallback] = useState(false);
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
+  const [githubRepo, setGithubRepo] = useState<string>(() => {
+    try {
+      return localStorage.getItem('jk_github_repo') || 'jaytailor9395/JK-Sport-TV';
+    } catch {
+      return 'jaytailor9395/JK-Sport-TV';
+    }
+  });
+  const [authStatus, setAuthStatus] = useState<{
+    configured: boolean;
+    connected: boolean;
+    callbackUrl?: string;
+    user: { login: string | null; avatarUrl: string | null } | null;
+  } | null>(null);
+  const [connectingGh, setConnectingGh] = useState(false);
+  const [startingDeviceFlow, setStartingDeviceFlow] = useState(false);
+  const [copiedUserCode, setCopiedUserCode] = useState(false);
+  const [deviceFlow, setDeviceFlow] = useState<{
+    userCode: string;
+    verificationUri: string;
+    intervalSec: number;
+  } | null>(null);
+  const [pushingBuild, setPushingBuild] = useState(false);
+  const [pushMessage, setPushMessage] = useState<string | null>(null);
+  const [pushError, setPushError] = useState<string | null>(null);
+  const [checkingGh, setCheckingGh] = useState(false);
+  const [ghStatus, setGhStatus] = useState<{
+    repo: string;
+    latestRelease: {
+      tagName: string;
+      name: string;
+      publishedAt: string;
+      apkName: string | null;
+      apkAssetId: number | null;
+      apkSizeBytes: number | null;
+    } | null;
+    latestRun: {
+      id: number;
+      name: string;
+      status: string;
+      conclusion: string | null;
+      updatedAt: string;
+      currentStep: string | null;
+      stepsCompleted: number;
+      stepsTotal: number;
+    } | null;
+    hasApkInRepo: boolean;
+  } | null>(null);
 
-  const handleSaveApiBase = (e: React.FormEvent) => {
-    e.preventDefault();
-    setCustomApiBaseUrl(apiBaseInput);
-    setApiBaseSaved(true);
-    window.setTimeout(() => setApiBaseSaved(false), 2000);
+  const popupRef = useRef<Window | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+  const deviceTimerRef = useRef<number | null>(null);
+  const deviceActiveRef = useRef(false);
+
+  const stopOAuthPolling = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
   };
 
-  const handleDownloadApkKit = async () => {
+  const stopDevicePolling = () => {
+    if (deviceTimerRef.current !== null) {
+      window.clearTimeout(deviceTimerRef.current);
+      deviceTimerRef.current = null;
+    }
+  };
+
+  const loadAuthStatus = async () => {
+    try {
+      const res = await fetch(apiUrl('/api/auth/status'), {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAuthStatus(data);
+        if (data?.user?.login && githubRepo === 'jaytailor9395/JK-Sport-TV') {
+          const saved = (() => {
+            try {
+              return localStorage.getItem('jk_github_repo');
+            } catch {
+              return null;
+            }
+          })();
+          if (!saved) {
+            setGithubRepo(`${data.user.login}/JK-Sport-TV`);
+          }
+        }
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  const checkGithubReleaseStatus = async (targetRepo = githubRepo) => {
+    const cleaned = targetRepo.trim() || 'jaytailor9395/JK-Sport-TV';
+    try {
+      localStorage.setItem('jk_github_repo', cleaned);
+    } catch {
+      // ignore storage errors
+    }
+    setCheckingGh(true);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/github-release-status?repo=${encodeURIComponent(cleaned)}`),
+        { credentials: 'include', cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setGhStatus(data);
+      }
+    } catch {
+      // ignore network error
+    } finally {
+      setCheckingGh(false);
+    }
+  };
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (!isTrustedOAuthOrigin(event.origin)) return;
+      if (!popupRef.current || event.source !== popupRef.current) return;
+      if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+        stopOAuthPolling();
+        popupRef.current = null;
+        setConnectingGh(false);
+        setPushError(null);
+        void loadAuthStatus();
+        void checkGithubReleaseStatus(githubRepo);
+      } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
+        stopOAuthPolling();
+        popupRef.current = null;
+        setConnectingGh(false);
+        setPushError(event.data.error || 'GitHub authorization failed');
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => {
+      window.removeEventListener('message', handleMessage);
+      stopOAuthPolling();
+      deviceActiveRef.current = false;
+      stopDevicePolling();
+    };
+  }, [githubRepo]);
+
+  useEffect(() => {
+    if (subTab === 'app') {
+      void loadAuthStatus();
+      void checkGithubReleaseStatus(githubRepo);
+    }
+  }, [subTab]);
+
+  useEffect(() => {
+    if (subTab !== 'app') return;
+    const isBuilding =
+      ghStatus?.latestRun?.status === 'queued' || ghStatus?.latestRun?.status === 'in_progress';
+    if (!isBuilding) return;
+    const timer = window.setInterval(() => {
+      void checkGithubReleaseStatus(githubRepo);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [subTab, ghStatus?.latestRun?.status, githubRepo]);
+
+  const handleConnectGitHub = async () => {
+    setPushError(null);
+    setConnectingGh(true);
+    try {
+      const res = await fetch(apiUrl('/api/auth/url'), {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const data = (await res.json()) as { url?: string; error?: string; missingConfig?: boolean };
+      if (!res.ok || !data.url) {
+        setConnectingGh(false);
+        setPushError(data.error || 'Unable to start GitHub connection.');
+        void loadAuthStatus();
+        return;
+      }
+
+      const popup = window.open(data.url, 'oauth_popup', 'width=620,height=720');
+      if (!popup) {
+        setConnectingGh(false);
+        setPushError('Popup blocked! Allow popups for this page to sign in with GitHub.');
+        return;
+      }
+
+      popupRef.current = popup;
+      stopOAuthPolling();
+      pollTimerRef.current = window.setInterval(async () => {
+        if (!popup.closed) return;
+        stopOAuthPolling();
+        popupRef.current = null;
+        setConnectingGh(false);
+        await loadAuthStatus();
+      }, 500);
+    } catch {
+      setConnectingGh(false);
+      setPushError('Network error while connecting GitHub.');
+    }
+  };
+
+  const pollDeviceOnce = async () => {
+    if (!deviceActiveRef.current) return;
+    try {
+      const res = await fetch(apiUrl('/api/auth/device/poll'), {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = (await res.json()) as {
+        status?: string;
+        intervalSec?: number;
+        error?: string;
+        user?: { login: string | null; avatarUrl: string | null };
+      };
+      if (!deviceActiveRef.current) return;
+
+      if (data.status === 'connected') {
+        deviceActiveRef.current = false;
+        stopDevicePolling();
+        setDeviceFlow(null);
+        setPushError(null);
+        setPushMessage(
+          data.user?.login
+            ? `Connected as @${data.user.login}! Now tap "1-Click Push & Build APK".`
+            : 'GitHub connected! Now tap "1-Click Push & Build APK".'
+        );
+        await loadAuthStatus();
+        const nextRepo =
+          data.user?.login && githubRepo === 'jaytailor9395/JK-Sport-TV'
+            ? `${data.user.login}/JK-Sport-TV`
+            : githubRepo;
+        void checkGithubReleaseStatus(nextRepo);
+        return;
+      }
+
+      if (data.status === 'pending') {
+        const nextDelay = Math.max(5, data.intervalSec || 5) * 1000;
+        deviceTimerRef.current = window.setTimeout(() => {
+          void pollDeviceOnce();
+        }, nextDelay);
+        return;
+      }
+
+      deviceActiveRef.current = false;
+      stopDevicePolling();
+      setDeviceFlow(null);
+      setPushError(data.error || 'Code expired or authorization was denied. Generate a new code.');
+    } catch {
+      if (!deviceActiveRef.current) return;
+      deviceTimerRef.current = window.setTimeout(() => {
+        void pollDeviceOnce();
+      }, 6000);
+    }
+  };
+
+  const handleStartDeviceFlow = async () => {
+    setPushError(null);
+    setPushMessage(null);
+    setStartingDeviceFlow(true);
+    deviceActiveRef.current = false;
+    stopDevicePolling();
+    try {
+      const res = await fetch(apiUrl('/api/auth/device/start'), {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = (await res.json()) as {
+        userCode?: string;
+        verificationUri?: string;
+        intervalSec?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.userCode || !data.verificationUri) {
+        throw new Error(data.error || 'Unable to start GitHub Quick Connect.');
+      }
+      const safeUri = data.verificationUri.startsWith('https://github.com/')
+        ? data.verificationUri
+        : 'https://github.com/login/device';
+
+      setDeviceFlow({
+        userCode: data.userCode,
+        verificationUri: safeUri,
+        intervalSec: Math.max(5, data.intervalSec || 5),
+      });
+      navigator.clipboard?.writeText(data.userCode).catch(() => {});
+      setCopiedUserCode(true);
+      window.setTimeout(() => setCopiedUserCode(false), 2500);
+
+      deviceActiveRef.current = true;
+      const initialDelay = Math.max(5, data.intervalSec || 5) * 1000;
+      deviceTimerRef.current = window.setTimeout(() => {
+        void pollDeviceOnce();
+      }, initialDelay);
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : 'Unable to start Quick Connect.');
+    } finally {
+      setStartingDeviceFlow(false);
+    }
+  };
+
+  const handleCopyUserCode = () => {
+    if (!deviceFlow?.userCode) return;
+    navigator.clipboard?.writeText(deviceFlow.userCode).catch(() => {});
+    setCopiedUserCode(true);
+    window.setTimeout(() => setCopiedUserCode(false), 2000);
+  };
+
+  const handleCancelDeviceFlow = () => {
+    deviceActiveRef.current = false;
+    stopDevicePolling();
+    setDeviceFlow(null);
+  };
+
+  const handleDisconnectGitHub = async () => {
+    try {
+      deviceActiveRef.current = false;
+      stopDevicePolling();
+      setDeviceFlow(null);
+      await fetch(apiUrl('/api/auth/logout'), {
+        method: 'POST',
+        credentials: 'include',
+      });
+      setPushMessage(null);
+      await loadAuthStatus();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleOneClickPushAndBuild = async () => {
+    setPushError(null);
+    setPushMessage(null);
+    setPushingBuild(true);
+    try {
+      const cleaned = githubRepo.trim() || 'jaytailor9395/JK-Sport-TV';
+      const res = await fetch(apiUrl('/api/github/one-click-push-build'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo: cleaned }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        repo?: string;
+        branch?: string;
+        commitSha?: string;
+        filesPushed?: number;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Push & APK build failed.');
+      }
+      setPushMessage(
+        `Pushed ${data.filesPushed || 0} files to ${data.repo} (${data.commitSha?.slice(0, 7)}) — Signed APK build started automatically!`
+      );
+      window.setTimeout(() => void checkGithubReleaseStatus(cleaned), 2000);
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : '1-Click push failed.');
+    } finally {
+      setPushingBuild(false);
+    }
+  };
+
+  const handleTriggerRebuildOnly = async () => {
+    setPushError(null);
+    setPushingBuild(true);
+    try {
+      const cleaned = githubRepo.trim() || 'jaytailor9395/JK-Sport-TV';
+      const res = await fetch(apiUrl('/api/github/trigger-build'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo: cleaned }),
+      });
+      const data = (await res.json()) as { error?: string; repo?: string; branch?: string };
+      if (!res.ok) throw new Error(data.error || 'Unable to trigger build');
+      setPushMessage(`APK rebuild triggered on ${data.repo} (${data.branch}).`);
+      window.setTimeout(() => void checkGithubReleaseStatus(cleaned), 2000);
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : 'Rebuild trigger failed.');
+    } finally {
+      setPushingBuild(false);
+    }
+  };
+
+  const clientCallbackUrl = `${window.location.origin}/auth/callback`;
+  const handleCopyCallback = () => {
+    navigator.clipboard?.writeText(clientCallbackUrl).catch(() => {});
+    setCopiedCallback(true);
+    window.setTimeout(() => setCopiedCallback(false), 2000);
+  };
+
+  const kotlinBuildCmd = `gradle -p android-kotlin assembleRelease --no-daemon`;
+
+  const handleCopyGradleCmd = () => {
+    navigator.clipboard?.writeText(kotlinBuildCmd).catch(() => {});
+    setCopiedGradleCmd(true);
+    window.setTimeout(() => setCopiedGradleCmd(false), 2000);
+  };
+
+  const handleDownloadKotlinZip = async () => {
+    const filename = 'JK-Sport-TV-Kotlin-Android.zip';
     setDownloadingZip(true);
     setZipStatus(null);
     try {
-      const res = await fetch(apiUrl('/api/apk-kit.zip'), { cache: 'no-store' });
+      const res = await fetch(apiUrl('/api/kotlin-apk-kit.zip'), { cache: 'no-store' });
       if (!res.ok) throw new Error('Download failed');
       const buf = await res.arrayBuffer();
       const view = new Uint8Array(buf);
@@ -229,12 +610,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
-      a.download = 'JK-Sport-TV-APK-Kit.zip';
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       window.setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
-      setZipStatus('ZIP downloaded cleanly!');
+      setZipStatus(`${filename} downloaded cleanly!`);
     } catch {
       setZipStatus('Download blocked in preview — use AI Studio Export/Download.');
     } finally {
@@ -874,115 +1255,349 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
                 <div className="apk-btn-emerald-3d w-11 h-11 rounded-2xl text-slate-950 flex items-center justify-center shrink-0">
-                  <Smartphone className="w-5 h-5" />
+                  <GitBranch className="w-5 h-5" />
                 </div>
                 <div>
                   <h2 className="font-display text-xl font-bold text-slate-950 dark:text-white">
-                    Install JK Sport TV on Android &amp; Build APK
+                    In-App 1-Click GitHub Push &amp; APK Builder
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Install from Chrome or export the native Capacitor `.apk` project ZIP.
+                    Push code, build signed <strong className="text-slate-900 dark:text-white">JK-Sport-TV-v2.0.&lt;run&gt;.apk</strong>, commit to <code className="font-mono text-emerald-500">apk/</code>, publish Releases, and download — 100% inside this app.
                   </p>
                 </div>
               </div>
 
-              {isInstalled ? (
-                <span className="apk-btn-emerald-3d min-h-[44px] px-4 rounded-xl text-slate-950 text-sm font-bold inline-flex items-center gap-2 shrink-0">
-                  <Check className="w-4 h-4" />
-                  <span>Running as App</span>
-                </span>
-              ) : isInstallable ? (
+              <div className="flex items-center gap-2 shrink-0">
+                {authStatus?.connected && authStatus.user?.login && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDisconnectGitHub()}
+                    className="apk-btn-3d min-h-[38px] px-3 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5 text-rose-500" />
+                    <span>@{authStatus.user.login}</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={onInstallApp}
-                  className="apk-btn-emerald-3d min-h-[44px] px-5 rounded-xl text-slate-950 text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                  onClick={() => void checkGithubReleaseStatus(githubRepo)}
+                  disabled={checkingGh}
+                  className="apk-btn-3d min-h-[38px] px-3.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
-                  <Download className="w-4 h-4" />
-                  <span>Install Android App</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${checkingGh ? 'animate-spin' : ''}`} />
+                  <span>{checkingGh ? 'Syncing...' : 'Refresh'}</span>
                 </button>
-              ) : isIOS ? (
-                <button
-                  type="button"
-                  onClick={onToggleIOSGuide}
-                  className="apk-btn-3d min-h-[44px] px-5 rounded-xl text-slate-900 dark:text-white text-sm font-bold shrink-0 cursor-pointer"
-                >
-                  iOS Install Steps
-                </button>
-              ) : (
-                <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
-                  Open in Android Chrome to install
-                </span>
-              )}
+              </div>
             </div>
 
-            {showIOSGuide && (
-              <div className="apk-well-3d p-3.5 rounded-xl text-xs text-slate-600 dark:text-slate-300">
-                1. Tap <strong>Share</strong> in Safari. 2. Tap{' '}
-                <strong>Add to Home Screen</strong>.
+            {!authStatus?.connected ? (
+              <div className="apk-well-3d p-4 rounded-xl flex flex-col gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Connect GitHub Once for In-App 1-Click Push &amp; APK Build
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Use <strong>Quick Connect (8-Digit Code)</strong> — zero Redirect URL setup needed.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleStartDeviceFlow()}
+                      disabled={startingDeviceFlow || connectingGh}
+                      className="apk-btn-emerald-3d min-h-[42px] px-4 rounded-xl text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>{startingDeviceFlow ? 'Generating Code...' : 'Quick Connect (8-Digit Code)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleConnectGitHub()}
+                      disabled={connectingGh || startingDeviceFlow}
+                      className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      <GitBranch className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>{connectingGh ? 'Connecting...' : 'Popup Login'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {deviceFlow && (
+                  <div className="p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 flex flex-col gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                          Enter this 8-digit code on GitHub (auto-connects once approved):
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                          Make sure you clicked <strong>Update application</strong> after checking{' '}
+                          <em>Enable Device Flow</em>.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCancelDeviceFlow}
+                        className="apk-btn-3d min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 self-start sm:self-auto cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Cancel</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="apk-well-3d px-4 py-2.5 rounded-xl font-mono text-lg sm:text-xl font-extrabold tracking-[0.2em] text-emerald-500 text-center select-all">
+                        {deviceFlow.userCode}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyUserCode}
+                        className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        {copiedUserCode ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedUserCode ? 'Code Copied' : 'Copy Code'}</span>
+                      </button>
+                      <a
+                        href={deviceFlow.verificationUri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="apk-btn-emerald-3d min-h-[42px] px-4 rounded-xl text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open github.com/login/device</span>
+                      </a>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      <RefreshCw className="w-3 h-3 animate-spin" />
+                      <span>Waiting for GitHub approval... this will connect automatically.</span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2.5 border-t border-slate-200 dark:border-white/[0.06] flex flex-col gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div>
+                    {authStatus && !authStatus.configured ? (
+                      <>
+                        Add <code className="font-mono text-emerald-500">GITHUB_CLIENT_ID</code> &amp;{' '}
+                        <code className="font-mono text-emerald-500">GITHUB_CLIENT_SECRET</code> in AI Studio{' '}
+                        <strong className="text-slate-900 dark:text-white">Settings → Secrets</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Optional (only for Popup Login): GitHub OAuth App →{' '}
+                        <strong className="text-slate-900 dark:text-white">Authorization callback URL</strong>:
+                      </>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <code className="apk-well-3d flex-1 px-2.5 py-1.5 rounded-lg font-mono text-[11px] text-emerald-500 truncate">
+                      {clientCallbackUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyCallback}
+                      className="apk-btn-3d min-h-[32px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedCallback ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedCallback ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={githubRepo}
+                  onChange={(e) => setGithubRepo(e.target.value)}
+                  placeholder="owner/repository"
+                  className="apk-well-3d flex-1 min-h-[44px] px-3.5 rounded-xl text-xs font-mono text-slate-900 dark:text-white bg-transparent outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleOneClickPushAndBuild()}
+                  disabled={pushingBuild}
+                  className="apk-btn-emerald-3d min-h-[44px] px-5 rounded-xl text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <Upload className={`w-4 h-4 ${pushingBuild ? 'animate-bounce' : ''}`} />
+                  <span>{pushingBuild ? 'Pushing & Starting Build...' : '1-Click Push & Build APK'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleTriggerRebuildOnly()}
+                  disabled={pushingBuild}
+                  className="apk-btn-3d min-h-[44px] px-3.5 rounded-xl text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <Play className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Rebuild</span>
+                </button>
               </div>
             )}
 
-            <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div>
-                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    Complete APK Project ZIP (GitHub Cloud APK + Windows/Mac Scripts)
+            {pushMessage && (
+              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {pushMessage}
+              </p>
+            )}
+            {pushError && (
+              <p role="alert" className="text-xs font-semibold text-rose-500">
+                {pushError}
+              </p>
+            )}
+
+            {ghStatus?.latestRun && (
+              <div className="apk-well-3d p-3.5 rounded-xl flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    Build Status:{' '}
+                    <span
+                      className={
+                        ghStatus.latestRun.conclusion === 'success'
+                          ? 'text-emerald-500'
+                          : ghStatus.latestRun.status === 'completed'
+                            ? 'text-rose-500'
+                            : 'text-amber-500'
+                      }
+                    >
+                      {ghStatus.latestRun.status === 'completed'
+                        ? (ghStatus.latestRun.conclusion || 'completed').toUpperCase()
+                        : ghStatus.latestRun.status.replace('_', ' ').toUpperCase()}
+                    </span>
+                  </span>
+                  {ghStatus.latestRun.stepsTotal > 0 && (
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      Step {ghStatus.latestRun.stepsCompleted}/{ghStatus.latestRun.stepsTotal}
+                    </span>
+                  )}
+                </div>
+                {ghStatus.latestRun.currentStep && (
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    {ghStatus.latestRun.currentStep}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Includes CapacitorHttp native fallback, 1-click scripts, and GitHub Actions APK compiler.
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <a
+                href={
+                  ghStatus?.latestRelease?.apkAssetId
+                    ? apiUrl(
+                        `/api/github/download-apk?repo=${encodeURIComponent(
+                          ghStatus.repo
+                        )}&source=release&assetId=${ghStatus.latestRelease.apkAssetId}&filename=${encodeURIComponent(
+                          ghStatus.latestRelease.apkName || 'JK-Sport-TV-latest.apk'
+                        )}`
+                      )
+                    : apiUrl(
+                        `/api/github/download-apk?repo=${encodeURIComponent(
+                          githubRepo.trim() || 'jaytailor9395/JK-Sport-TV'
+                        )}&source=repo&filename=JK-Sport-TV-latest.apk`
+                      )
+                }
+                download={ghStatus?.latestRelease?.apkName || 'JK-Sport-TV-latest.apk'}
+                className="apk-well-3d p-3 rounded-xl flex items-center justify-between gap-2 hover:border-emerald-500/40 transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-500">
+                    Release APK (In-App Download)
+                  </div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate mt-0.5">
+                    {ghStatus?.latestRelease?.apkName ||
+                      (ghStatus?.latestRelease?.tagName
+                        ? `${ghStatus.latestRelease.tagName} APK`
+                        : 'Waiting for first v2.0 build')}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleDownloadApkKit}
-                  disabled={downloadingZip}
-                  className="apk-btn-emerald-3d min-h-[44px] px-4 rounded-xl text-slate-950 text-xs font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>{downloadingZip ? 'Preparing ZIP...' : 'Download APK Kit (.zip)'}</span>
-                </button>
-              </div>
-              {zipStatus && (
-                <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  {zipStatus}
-                </p>
-              )}
+                <Download className="w-4 h-4 text-emerald-500 shrink-0" />
+              </a>
 
-              <form onSubmit={handleSaveApiBase} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                <input
-                  type="url"
-                  value={apiBaseInput}
-                  onChange={(e) => setApiBaseInput(e.target.value)}
-                  placeholder="Optional APK Live Server URL (https://...)"
-                  className="apk-well-3d flex-1 h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
-                />
-                <button
-                  type="submit"
-                  className="apk-btn-3d min-h-[40px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 shrink-0 cursor-pointer"
-                >
-                  {apiBaseSaved ? 'Saved for APK' : 'Save APK URL'}
-                </button>
-              </form>
+              <a
+                href={apiUrl(
+                  `/api/github/download-apk?repo=${encodeURIComponent(
+                    githubRepo.trim() || 'jaytailor9395/JK-Sport-TV'
+                  )}&source=repo&filename=JK-Sport-TV-latest.apk`
+                )}
+                download="JK-Sport-TV-latest.apk"
+                className="apk-well-3d p-3 rounded-xl flex items-center justify-between gap-2 hover:border-emerald-500/40 transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-500">
+                    Repo APK (apk/ Folder)
+                  </div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate mt-0.5">
+                    {ghStatus?.hasApkInRepo
+                      ? 'JK-Sport-TV-latest.apk (Ready)'
+                      : 'apk/JK-Sport-TV-latest.apk'}
+                  </div>
+                </div>
+                <Download className="w-4 h-4 text-emerald-500 shrink-0" />
+              </a>
+            </div>
+          </section>
+
+          <section className="apk-card-3d rounded-2xl p-5 flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="apk-btn-emerald-3d w-11 h-11 rounded-2xl text-slate-950 flex items-center justify-center shrink-0">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-xl font-bold text-slate-950 dark:text-white">
+                    Pure Native Kotlin Android Studio &amp; APK
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    100% Native Jetpack Compose + Material 3 + Media3 ExoPlayer HLS + OkHttp (Zero PWA / Zero Capacitor).
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleDownloadKotlinZip}
+                disabled={downloadingZip}
+                className="apk-btn-emerald-3d min-h-[44px] px-5 rounded-xl text-slate-950 text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" />
+                <span>{downloadingZip ? 'Preparing...' : 'Download Kotlin Project (.zip)'}</span>
+              </button>
+            </div>
+
+            {zipStatus && (
+              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {zipStatus}
+              </p>
+            )}
+
+            <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] flex flex-col gap-3">
+              <div className="apk-well-3d p-3.5 rounded-xl text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                GitHub Actions workflow <code className="font-mono text-emerald-500">.github/workflows/build-kotlin-apk.yml</code> commits <strong className="text-slate-900 dark:text-white">apk/JK-Sport-TV-v2.0.&lt;run&gt;.apk</strong> directly into the GitHub repo AND publishes it to GitHub Releases with <code className="font-mono text-emerald-500">CHANGELOG.md</code> notes and auto-incrementing versionCode for seamless updates.
+              </div>
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Android APK Build Commands (Capacitor)
+                  Local Kotlin APK Build Command (Gradle 8.9 / JDK 17)
                 </span>
                 <button
                   type="button"
-                  onClick={onCopyApkCommands}
+                  onClick={handleCopyGradleCmd}
                   className="apk-btn-3d min-h-[36px] px-3 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  {copiedCmd ? (
+                  {copiedGradleCmd ? (
                     <Check className="w-3.5 h-3.5 text-emerald-500" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
-                  <span>{copiedCmd ? 'Copied' : 'Copy'}</span>
+                  <span>{copiedGradleCmd ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
               <pre className="apk-well-3d p-3.5 rounded-xl text-slate-800 dark:text-slate-200 text-xs font-mono overflow-x-auto leading-relaxed">
-                {apkCommands}
+                {kotlinBuildCmd}
               </pre>
             </div>
           </section>

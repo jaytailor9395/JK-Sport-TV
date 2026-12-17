@@ -16,7 +16,6 @@ import { motion } from 'motion/react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { MatchDetailResponse, MatchItem, StreamServer } from '../types';
 import { fetchApiJson, resolvePlaybackUrl } from '../utils/api';
-import { fetchDirectMatchDetail } from '../utils/nativeUpstream';
 import { isSafeHttpUrl } from '../utils/sportHelpers';
 import { StreamScoreHud } from './StreamScoreHud';
 
@@ -94,8 +93,7 @@ export const LiveStreamTile: React.FC<LiveStreamTileProps> = ({
       }
       try {
         const data = await fetchApiJson<MatchDetailResponse>(
-          `/api/match/${encodeURIComponent(match.id)}`,
-          () => fetchDirectMatchDetail(match.id)
+          `/api/match/${encodeURIComponent(match.id)}`
         );
         if (cancelled) return;
         setDetail(data);
@@ -160,26 +158,15 @@ export const LiveStreamTile: React.FC<LiveStreamTileProps> = ({
         videoEl.play().catch(() => {});
       });
 
-      let networkRetries = 0;
-      let mediaRetries = 0;
       hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
-          networkRetries += 1;
-          hls.startLoad();
-          return;
-        }
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
-          mediaRetries += 1;
-          hls.recoverMediaError();
-          return;
-        }
-        if (autoFailover && serverIdx + 1 < servers.length) {
-          const nextIdx = serverIdx + 1;
-          setFailoverNotice(`Auto-switched to S${nextIdx + 1}`);
-          setServerIdx(nextIdx);
-        } else {
-          setError('Feed interrupted. Check the source or retry.');
+        if (data.fatal) {
+          if (autoFailover && serverIdx + 1 < servers.length) {
+            const nextIdx = serverIdx + 1;
+            setFailoverNotice(`Auto-switched to S${nextIdx + 1}`);
+            setServerIdx(nextIdx);
+          } else {
+            setError('Feed interrupted');
+          }
         }
       });
 
@@ -310,8 +297,7 @@ export const LiveStreamTile: React.FC<LiveStreamTileProps> = ({
               title={match.title}
               allowFullScreen
               allow="autoplay; fullscreen; encrypted-media"
-              referrerPolicy="strict-origin-when-cross-origin"
-              loading="eager"
+              referrerPolicy="no-referrer"
               className="w-full h-full border-0 bg-black"
             />
           ) : null
