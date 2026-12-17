@@ -1,13 +1,15 @@
-## JK Sport TV v2.0.2 (Build 202)
+## JK Sport TV v2.0.3 (Build 203)
 
-- **Signed Release APK:** `JK-Sport-TV-v2.0.2.apk`
+- **Signed Release APK:** `JK-Sport-TV-v2.0.3.apk`
 - **Latest Direct APK in Repo:** `apk/JK-Sport-TV-latest.apk`
-- **APK SHA-256:** `89d8d68094f78ae8236fd0d9e0356476600a200cc9ad0697a1920d41a20e9031`
+- **APK SHA-256:** `a00302780d0f1d0ab3308760dd5919123b151214b29985dff7bf5bfe24bfafce`
 - **Update Compatibility:** Persistent 4096-bit RSA certificate (`745689F2...CA7CD9A4`) — installs smoothly over previous builds without uninstalling.
 
 # JK Sport TV — Changelog
 
 ## v2.0.x (Native Kotlin Signed Pro Release)
+- **3D Physics Animated Splash & Launcher Icon**: Added a 2.6-second 120Hz 3D spring-physics splash screen with 4-corner silk waves, 4-color animated Play-Triangle logo, and 4-color loading progress bar, plus matching Android adaptive icon & in-app logo.
+- **Zero Auto-Stream on Install/Launch**: Multi-View Wall and Spotlight auto-streams default to **Off** after install or launch so streams only play when you tap a match or TV channel.
 
 ### Security & Update Integrity
 - **Persistent 4096-bit RSA Release Signing**: Consistent signing certificate across every build so older versions update smoothly to newer versions without uninstalling or losing saved data.
