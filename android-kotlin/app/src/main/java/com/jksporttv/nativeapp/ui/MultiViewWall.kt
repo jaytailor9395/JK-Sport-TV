@@ -236,9 +236,9 @@ private fun MultiViewTile(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF042218), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = OnAccentDark, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Open Live Stream", color = Color(0xFF042218), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text("Open Live Stream", color = OnAccentDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
@@ -295,7 +295,7 @@ private fun MultiViewTile(
                             Icon(
                                 imageVector = if (isUnmuted) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
                                 contentDescription = "Audio",
-                                tint = if (isUnmuted) Color(0xFF042218) else Color.White,
+                                tint = if (isUnmuted) OnAccentDark else Color.White,
                                 modifier = Modifier.padding(7.dp).size(16.dp)
                             )
                         }

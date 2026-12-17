@@ -1177,10 +1177,19 @@ export default function App() {
 
   return (
     <div
-      className={`h-[100dvh] overflow-hidden lg:h-auto lg:min-h-screen lg:overflow-visible bg-slate-100 text-slate-900 dark:bg-[#080B10] dark:text-[#F3F5F8] flex flex-col transition-colors ${
+      className={`relative h-[100dvh] overflow-hidden lg:h-auto lg:min-h-screen lg:overflow-visible bg-slate-100 text-slate-900 dark:bg-[#060913] dark:text-[#F3F5F8] flex flex-col transition-colors ${
         settings.tvRemoteMode ? 'tv-remote-mode' : ''
       }`}
     >
+      {/* Subtle Midnight Ambient Corner Aura Matching Splash */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 hidden dark:block opacity-75"
+        style={{
+          background:
+            'radial-gradient(620px circle at 0% 0%, rgba(0, 194, 255, 0.08), transparent 60%), radial-gradient(560px circle at 100% 0%, rgba(255, 36, 56, 0.06), transparent 55%), radial-gradient(680px circle at 90% 100%, rgba(0, 216, 96, 0.06), transparent 60%)',
+        }}
+      />
       {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
       {/* Desktop 3D Native App Top Bar */}
       <header className="hidden lg:block sticky top-0 z-30 apk-bar-3d backdrop-blur-md">
@@ -1205,8 +1214,8 @@ export default function App() {
                 <div className="font-display text-2xl font-bold tracking-tight leading-none text-slate-950 dark:text-white">
                   JK Sport TV
                 </div>
-                <div className="text-[10px] font-mono uppercase tracking-widest text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
-                  Kotlin Studio &amp; Live
+                <div className="text-[10px] font-mono uppercase tracking-widest text-sky-600 dark:text-cyan-400 font-semibold mt-0.5">
+                  Pro Live &amp; Sports TV
                 </div>
               </div>
             </button>
@@ -1254,6 +1263,7 @@ export default function App() {
             </button>
           </div>
         </div>
+        <div className="h-[2px] w-full jk-spectrum-line opacity-85" />
       </header>
 
       {/* Mobile Native 3D Android APK Top App Bar */}
@@ -1279,7 +1289,7 @@ export default function App() {
                 <div className="font-display text-xl font-bold tracking-tight leading-none text-slate-950 dark:text-white truncate">
                   JK Sport TV
                 </div>
-                <div className="text-[9px] font-mono uppercase tracking-widest text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
+                <div className="text-[9px] font-mono uppercase tracking-widest text-sky-600 dark:text-cyan-400 font-semibold mt-0.5">
                   {totalLiveVisible} Live
                 </div>
               </div>
@@ -1354,6 +1364,7 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
+        <div className="h-[2px] w-full jk-spectrum-line opacity-85" />
       </header>
 
       {/* Active Match Reminder Alert Banner */}
@@ -2314,7 +2325,7 @@ export default function App() {
                       <div className="font-display text-xl font-bold leading-none text-slate-950 dark:text-white">
                         JK Sport TV
                       </div>
-                      <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
+                      <div className="text-[11px] font-mono text-sky-600 dark:text-cyan-400 font-semibold mt-0.5">
                         {allCategoryLiveMatches.length} Live Matches
                       </div>
                     </div>

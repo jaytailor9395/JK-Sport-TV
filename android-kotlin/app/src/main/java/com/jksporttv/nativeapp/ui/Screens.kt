@@ -86,6 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -191,48 +192,60 @@ fun JKSportAppRoot(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            JkPlayTriangleLogo(
-                                modifier = Modifier.size(36.dp),
-                                showFrame = true
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text("JK Sport TV", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                val liveTotal = matches.count { it.status == MatchStatus.LIVE }
-                                Text(
-                                    text = if (lastSyncLabel.isNotBlank()) "$liveTotal Live · Synced $lastSyncLabel" else "$liveTotal Live Now",
-                                    color = EmeraldAccent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                JkPlayTriangleLogo(
+                                    modifier = Modifier.size(36.dp),
+                                    showFrame = true
                                 )
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = {
-                            when (activeTab) {
-                                AppTab.TV -> viewModel.refreshTvChannels()
-                                else -> {
-                                    viewModel.refreshMatches()
-                                    viewModel.refreshSportsCounts()
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text("JK Sport TV", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                    val liveTotal = matches.count { it.status == MatchStatus.LIVE }
+                                    Text(
+                                        text = if (lastSyncLabel.isNotBlank()) "$liveTotal Live · Synced $lastSyncLabel" else "$liveTotal Live Now",
+                                        color = BrandCyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
-                        }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
+                        },
+                        actions = {
+                            IconButton(onClick = {
+                                when (activeTab) {
+                                    AppTab.TV -> viewModel.refreshTvChannels()
+                                    else -> {
+                                        viewModel.refreshMatches()
+                                        viewModel.refreshSportsCounts()
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
+                            }
                         }
-                    }
-                )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(BrandCyan, BrandBlue, BrandRed, BrandGold, BrandGreen)
+                                )
+                            )
+                    )
+                }
             },
             bottomBar = {
                 NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = if (settings.darkTheme) Color(0xFF091022) else MaterialTheme.colorScheme.surface,
                     tonalElevation = 8.dp
                 ) {
                     AppTab.entries.forEach { tab ->
@@ -256,9 +269,9 @@ fun JKSportAppRoot(
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color(0xFF042218),
-                                selectedTextColor = EmeraldAccent,
-                                indicatorColor = EmeraldAccent,
+                                selectedIconColor = BrandCyan,
+                                selectedTextColor = BrandCyan,
+                                indicatorColor = BrandCyan.copy(alpha = 0.16f),
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -320,7 +333,7 @@ fun JKSportAppRoot(
                                 ) {
                                     Text(
                                         text = "Watch",
-                                        color = Color(0xFF042218),
+                                        color = OnAccentDark,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -823,7 +836,7 @@ private fun MatchesTabScreen(
                                 onClick = onRetry,
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent)
                             ) {
-                                Text("Retry", color = Color(0xFF042218), fontWeight = FontWeight.Bold)
+                                Text("Retry", color = OnAccentDark, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1107,11 +1120,11 @@ private fun MatchRowInsideGroup(
                     Icon(
                         Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = Color(0xFF042218),
+                        tint = OnAccentDark,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(3.dp))
-                    Text("Watch", color = Color(0xFF042218), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Watch", color = OnAccentDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1264,7 +1277,7 @@ private fun LiveTvTabScreen(
                     Text(error, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent)) {
-                        Text("Retry", color = Color(0xFF042218), fontWeight = FontWeight.Bold)
+                        Text("Retry", color = OnAccentDark, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1498,7 +1511,7 @@ private fun SavedTabScreen(
                             onClick = onBrowseMatches,
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent)
                         ) {
-                            Text("Browse Matches", color = Color(0xFF042218), fontWeight = FontWeight.Bold)
+                            Text("Browse Matches", color = OnAccentDark, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1600,7 +1613,7 @@ private fun SettingsTabScreen(
                 ) {
                     Text(
                         text = tab.label,
-                        color = if (active) Color(0xFF042218) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (active) OnAccentDark else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
@@ -1748,7 +1761,7 @@ private fun SettingsTabScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("View Selected Matches", color = Color(0xFF042218), fontWeight = FontWeight.Bold)
+                        Text("View Selected Matches", color = OnAccentDark, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -1776,13 +1789,13 @@ private fun SettingsTabScreen(
                                 Icon(
                                     Icons.Rounded.Notifications,
                                     contentDescription = null,
-                                    tint = if (hasNotifPermission) EmeraldAccent else Color(0xFF042218),
+                                    tint = if (hasNotifPermission) EmeraldAccent else OnAccentDark,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (hasNotifPermission) "Android Push Notifications Active" else "Enable Android Push Alerts",
-                                    color = if (hasNotifPermission) EmeraldAccent else Color(0xFF042218),
+                                    color = if (hasNotifPermission) EmeraldAccent else OnAccentDark,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
@@ -1809,7 +1822,7 @@ private fun SettingsTabScreen(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldAccent)
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Add", tint = Color(0xFF042218))
+                            Icon(Icons.Rounded.Add, contentDescription = "Add", tint = OnAccentDark)
                         }
                     }
 
@@ -1988,7 +2001,7 @@ private fun ChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             text = label,
-            color = if (selected) Color(0xFF042218) else MaterialTheme.colorScheme.onSurface,
+            color = if (selected) OnAccentDark else MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Bold,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)

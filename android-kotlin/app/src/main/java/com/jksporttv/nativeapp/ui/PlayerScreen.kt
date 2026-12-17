@@ -348,7 +348,7 @@ fun PlayerScreen(
                         ) {
                             Text(
                                 text = "Retry Servers",
-                                color = Color(0xFF042218),
+                                color = OnAccentDark,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -494,7 +494,7 @@ fun PlayerScreen(
                         Icon(
                             imageVector = Icons.Rounded.FullscreenExit,
                             contentDescription = "Exit Fullscreen",
-                            tint = Color(0xFF042218),
+                            tint = OnAccentDark,
                             modifier = Modifier.padding(9.dp).size(18.dp)
                         )
                     }
@@ -546,7 +546,7 @@ fun PlayerScreen(
                 ) {
                     Text(
                         text = failoverNotice ?: "",
-                        color = Color(0xFF042218),
+                        color = OnAccentDark,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -648,7 +648,7 @@ fun PlayerScreen(
                             ) {
                                 Text(
                                     text = "${srv.label} · ${srv.quality}",
-                                    color = if (selected) Color(0xFF042218) else Color.White,
+                                    color = if (selected) OnAccentDark else Color.White,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
@@ -679,7 +679,7 @@ fun PlayerScreen(
                             ) {
                                 Text(
                                     text = preset.label,
-                                    color = if (selected) Color(0xFF042218) else Color.White,
+                                    color = if (selected) OnAccentDark else Color.White,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
