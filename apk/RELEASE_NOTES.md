@@ -1,8 +1,8 @@
-## JK Sport TV v2.0.4 (Build 204)
+## JK Sport TV v2.0.7 (Build 207)
 
-- **Signed Release APK:** `JK-Sport-TV-v2.0.4.apk`
+- **Signed Release APK:** `JK-Sport-TV-v2.0.7.apk`
 - **Latest Direct APK in Repo:** `apk/JK-Sport-TV-latest.apk`
-- **APK SHA-256:** `1fed0f3137b70e3ab3094717d103f27cb55102aab3b56ed1a91102a6d6e51ca0`
+- **APK SHA-256:** `cee4fb576919525dc34b8525a1b3fbb0a639f12d9e95b0598cf0b7b430eb0a9f`
 - **Update Compatibility:** Persistent 4096-bit RSA certificate (`745689F2...CA7CD9A4`) — installs smoothly over previous builds without uninstalling.
 
 # JK Sport TV — Changelog
