@@ -47,7 +47,7 @@ export const HotstarSavedTab: React.FC<HotstarSavedTabProps> = ({
 }) => {
   return (
     <div className="flex flex-col gap-6">
-      {/* 1. Hotstar "My Space & Watchlist" Header Banner */}
+      {/* 1. "My Space & Watchlist" Header Banner */}
       <section className="relative overflow-hidden rounded-3xl border border-cyan-400/20 bg-gradient-to-br from-[#0F1B35] via-[#091224] to-[#060913] p-5 sm:p-6 shadow-[0_20px_44px_-16px_rgba(0,0,0,0.82)]">
         <div
           aria-hidden="true"

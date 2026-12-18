@@ -613,7 +613,7 @@ fun JkSplashScreen(
                 letterSpacing = 0.5.sp
             )
             Text(
-                text = "Powered by Hotstar Pro Engine",
+                text = "Powered by JK Stream Engine",
                 color = Color.White.copy(alpha = 0.52f),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Medium

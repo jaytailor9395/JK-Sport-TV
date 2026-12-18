@@ -65,7 +65,7 @@ export const HotstarLiveTvTab: React.FC<HotstarLiveTvTabProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* 1. Hotstar Spotlight Live TV Banner */}
+      {/* 1. Spotlight Live TV Banner */}
       <section className="relative overflow-hidden rounded-3xl border border-cyan-400/20 bg-gradient-to-br from-[#0F1B35] via-[#091224] to-[#060913] p-5 sm:p-6 shadow-[0_20px_44px_-16px_rgba(0,0,0,0.82)]">
         <div
           aria-hidden="true"
@@ -157,7 +157,7 @@ export const HotstarLiveTvTab: React.FC<HotstarLiveTvTabProps> = ({
         </select>
       </div>
 
-      {/* 3. Hotstar Quick Country & Favorites Strip */}
+      {/* 3. Quick Country & Favorites Strip */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
         <button
           type="button"

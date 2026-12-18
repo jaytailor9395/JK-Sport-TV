@@ -315,7 +315,7 @@ export const HotstarHome: React.FC<HotstarHomeProps> = ({
         </div>
       )}
 
-      {/* 2. JioHotstar-Style Full-Bleed Swipeable Hero Spotlight Banner */}
+      {/* 2. Full-Bleed Swipeable Hero Spotlight Banner */}
       {currentHero && (
         <section
           aria-label="Featured Spotlight"
@@ -486,7 +486,7 @@ export const HotstarHome: React.FC<HotstarHomeProps> = ({
         </section>
       )}
 
-      {/* 3. RAIL 1: Live Now (Hotstar Side-Scrolling Clean Cards) */}
+      {/* 3. RAIL 1: Live Now (Side-Scrolling Clean Cards) */}
       {liveMatchesList.length > 0 && scheduleFilter !== 'tomorrow' && (
         <section aria-label="Live Now" className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
@@ -574,7 +574,7 @@ export const HotstarHome: React.FC<HotstarHomeProps> = ({
         </section>
       )}
 
-      {/* 4. RAIL 2: Top Sports TV Channels (Hotstar Channel Rail) */}
+      {/* 4. RAIL 2: Top Sports TV Channels (Quick Channel Rail) */}
       {topTvRail.length > 0 && (
         <section aria-label="Top Sports TV" className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">

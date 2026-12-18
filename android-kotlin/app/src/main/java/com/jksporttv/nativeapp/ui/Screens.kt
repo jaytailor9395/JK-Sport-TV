@@ -224,7 +224,7 @@ fun JKSportAppRoot(
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {
-                JkHotstarNavigationDrawer(
+                JkProNavigationDrawer(
                     activeTab = activeTab,
                     selectedSport = selectedSport,
                     enabledSports = sports.filter { enabledSports.contains(it.id) },
@@ -847,7 +847,7 @@ private fun MatchesTabScreen(
             }
 
             heroSlides.isNotEmpty() -> {
-                // 2. JioHotstar Hero Spotlight Pager (Smooth Swipe + Auto-Slide)
+                // 2. Spotlight Hero Pager (Smooth Swipe + Auto-Slide)
                 item {
                     val pagerState = rememberPagerState(pageCount = { heroSlides.size })
                     LaunchedEffect(settings.heroAutoSlide, heroSlides.size) {
@@ -869,7 +869,7 @@ private fun MatchesTabScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) { pageIdx ->
                             val hero = heroSlides[pageIdx]
-                            HotstarHeroBannerCard(
+                            SpotlightHeroBannerCard(
                                 match = hero,
                                 isSaved = savedIds.contains(hero.id),
                                 isReminded = reminderIds.contains(hero.id),
@@ -903,7 +903,7 @@ private fun MatchesTabScreen(
             }
         }
 
-        // 3. RAIL 1: Live Now (Hotstar Horizontal Poster Rail)
+        // 3. RAIL 1: Live Now (Horizontal Poster Rail)
         if (liveMatchesAll.isNotEmpty() && scheduleFilter != ScheduleFilter.TOMORROW) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1009,7 +1009,7 @@ private fun MatchesTabScreen(
             }
         }
 
-        // 4. RAIL 2: Top Sports TV Channels (Hotstar Quick Channel Strip)
+        // 4. RAIL 2: Top Sports TV Channels (Quick Channel Strip)
         if (topTvRail.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1311,7 +1311,7 @@ private fun MatchesTabScreen(
 }
 
 @Composable
-private fun HotstarHeroBannerCard(
+private fun SpotlightHeroBannerCard(
     match: MatchItem,
     isSaved: Boolean,
     isReminded: Boolean,
@@ -1836,7 +1836,7 @@ private fun LiveTvTabScreen(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // 1. Hotstar Spotlight Live TV Banner (Scrolls smoothly on swipe up)
+        // 1. Spotlight Live TV Banner (Scrolls smoothly on swipe up)
         item(span = { GridItemSpan(maxLineSpan) }) {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -2153,7 +2153,7 @@ private fun SavedTabScreen(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hotstar "My Space & Watchlist" Header Banner
+        // "My Space & Watchlist" Header Banner
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -2402,7 +2402,7 @@ private fun SettingsTabScreen(
     var favInput by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Hotstar Pro Profile & Quick Status Header
+        // JK Pro Profile & Quick Status Header
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1428)),
@@ -2456,7 +2456,7 @@ private fun SettingsTabScreen(
             }
         }
 
-        // Clean 4-tab switcher with Hotstar electric cyan active pill
+        // Clean 4-tab switcher with electric cyan active pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2828,7 +2828,7 @@ private fun SettingsTabScreen(
                                 fontSize = 14.sp
                             )
                             Text(
-                                "Native Kotlin Hotstar Pro • 120Hz Smooth • Android 7–15+ Edge-to-Edge",
+                                "Native Kotlin JK Pro • 120Hz Smooth • Android 7–15+ Edge-to-Edge",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp
                             )
@@ -2865,7 +2865,7 @@ private fun SettingsTabScreen(
 }
 
 @Composable
-private fun JkHotstarNavigationDrawer(
+private fun JkProNavigationDrawer(
     activeTab: AppTab,
     selectedSport: String,
     enabledSports: List<SportCategory>,
@@ -2899,7 +2899,7 @@ private fun JkHotstarNavigationDrawer(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Hotstar Pro Header Card
+            // JK Pro Header Card
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1B35)),
@@ -2921,7 +2921,7 @@ private fun JkHotstarNavigationDrawer(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text("JK Sport TV", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                                Text("Hotstar Pro Edition", color = BrandCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text("JK Pro Edition", color = BrandCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {

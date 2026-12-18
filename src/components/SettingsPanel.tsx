@@ -734,7 +734,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Hotstar "My Space & Pro Settings" Profile Banner */}
+      {/* JK Pro "My Space & Pro Settings" Profile Banner */}
       <section className="relative overflow-hidden rounded-3xl border border-cyan-400/20 bg-gradient-to-br from-[#0F1B35] via-[#091224] to-[#060913] p-5 sm:p-6 shadow-[0_20px_44px_-16px_rgba(0,0,0,0.82)]">
         <div
           aria-hidden="true"
@@ -754,7 +754,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   App Settings
                 </h1>
                 <span className="rounded-full bg-cyan-400/20 border border-cyan-400/35 px-2.5 py-0.5 text-[10px] font-mono font-bold text-cyan-300 uppercase">
-                  Hotstar Pro
+                  JK Pro
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-slate-300">

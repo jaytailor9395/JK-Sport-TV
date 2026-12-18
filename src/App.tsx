@@ -31,6 +31,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HotstarHome } from './components/HotstarHome';
 import { HotstarLiveTvTab } from './components/HotstarLiveTvTab';
 import { HotstarSavedTab } from './components/HotstarSavedTab';
+import { IdleScreensaverOverlay } from './components/IdleScreensaverOverlay';
 import { JkBrandLogo } from './components/JkBrandLogo';
 import { LiveLineupOrganizer } from './components/LiveLineupOrganizer';
 import { LiveStreamTile } from './components/LiveStreamTile';
@@ -1552,7 +1553,7 @@ export default function App() {
         ref={mainRef}
         className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-6 pt-4 pb-24 lg:pb-12"
       >
-        {/* TAB 1: JIOHOTSTAR PRO HOME VIEW */}
+        {/* TAB 1: JK PRO HOME VIEW */}
         {activeTab === 'matches' && (
           <HotstarHome
             visibleSports={visibleSports}
@@ -1693,7 +1694,7 @@ export default function App() {
           />
         )}
 
-        {/* TAB 2: JIOHOTSTAR LIVE TV */}
+        {/* TAB 2: LIVE TV */}
         {activeTab === 'tv' && (
           <HotstarLiveTvTab
             tvChannels={tvChannels}
@@ -1715,7 +1716,7 @@ export default function App() {
           />
         )}
 
-        {/* TAB 3: JIOHOTSTAR SAVED / MY SPACE */}
+        {/* TAB 3: SAVED / MY SPACE */}
         {activeTab === 'saved' && (
           <HotstarSavedTab
             savedMatches={savedMatches}
@@ -1791,6 +1792,19 @@ export default function App() {
         )}
       </main>
 
+      {/* Progressive Two-Stage Idle Mode Easter Egg */}
+      <IdleScreensaverOverlay
+        theme={theme}
+        paused={
+          showSplash ||
+          !privacyAccepted ||
+          privacyViewerOpen ||
+          drawerOpen ||
+          lineupModalOpen ||
+          Boolean(playerSession && !playerMinimized)
+        }
+      />
+
       {/* Mobile Solid Anchored 3D Android APK Bottom Navigation Bar */}
       <nav
         aria-label="Primary mobile navigation"
@@ -1847,7 +1861,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Slide-Out JioHotstar Pro Side Menu Drawer */}
+      {/* Slide-Out JK Pro Side Menu Drawer */}
       <AnimatePresence>
         {drawerOpen && (
           <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="JK Sport TV Menu">
@@ -1876,7 +1890,7 @@ export default function App() {
               <div className="h-[3px] w-full jk-spectrum-line shrink-0" />
 
               <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-5">
-                {/* Hotstar Pro Brand Hero Card */}
+                {/* JK Pro Brand Hero Card */}
                 <div className="rounded-2xl border border-slate-200 dark:border-cyan-400/20 bg-slate-50 dark:bg-gradient-to-br dark:from-[#12203E] dark:to-[#070B17] p-3.5 flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -1886,7 +1900,7 @@ export default function App() {
                           JK Sport TV
                         </div>
                         <div className="text-[10px] font-mono uppercase tracking-wider text-sky-600 dark:text-cyan-400 font-bold mt-1">
-                          Hotstar Pro Edition
+                          JK Pro Edition
                         </div>
                       </div>
                     </div>
@@ -2127,7 +2141,7 @@ export default function App() {
                   <span>Privacy Policy &amp; Terms</span>
                 </button>
                 <div className="text-[11px] text-center text-slate-500 dark:text-slate-400 font-medium tabular-nums">
-                  JK Sport TV {APP_VERSION_LABEL} · Hotstar Pro Engine
+                  JK Sport TV {APP_VERSION_LABEL} · JK Stream Engine
                 </div>
               </div>
             </motion.aside>

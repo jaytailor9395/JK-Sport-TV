@@ -213,7 +213,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           <span className="text-cyan-300 font-semibold">{appVersion}</span>
         </div>
         <span className="text-[11px] text-white/45 tracking-wide">
-          Powered by Hotstar Pro Engine
+          Powered by JK Stream Engine
         </span>
       </motion.div>
     </motion.div>
