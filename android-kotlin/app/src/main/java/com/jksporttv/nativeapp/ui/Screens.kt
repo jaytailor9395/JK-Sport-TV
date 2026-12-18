@@ -27,10 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -46,15 +42,17 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -116,10 +114,10 @@ import com.jksporttv.nativeapp.model.AppTab
 import com.jksporttv.nativeapp.model.MatchItem
 import com.jksporttv.nativeapp.model.MatchReminder
 import com.jksporttv.nativeapp.model.MatchStatus
+import com.jksporttv.nativeapp.model.OttChannel
 import com.jksporttv.nativeapp.model.ScheduleFilter
 import com.jksporttv.nativeapp.model.SettingsSubTab
 import com.jksporttv.nativeapp.model.SportCategory
-import com.jksporttv.nativeapp.model.TvChannel
 import com.jksporttv.nativeapp.model.VideoQualityPreset
 import com.jksporttv.nativeapp.notifications.NativeActions
 import kotlinx.coroutines.delay
@@ -138,7 +136,9 @@ fun JKSportAppRoot(
     isLandscapeFullscreen: Boolean,
     onToggleLandscape: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
-    onRequestNotificationPermission: () -> Unit
+    onRequestNotificationPermission: () -> Unit,
+    onTriggerBiometric: (onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit = { _, onErr -> onErr("Unavailable") },
+    canUseBiometrics: Boolean = false
 ) {
     val activeTab by viewModel.activeTab.collectAsState()
     val sports by viewModel.sports.collectAsState()
@@ -150,12 +150,14 @@ fun JKSportAppRoot(
     val matches by viewModel.matches.collectAsState()
     val loadingMatches by viewModel.loadingMatches.collectAsState()
     val matchesError by viewModel.matchesError.collectAsState()
-    val tvChannels by viewModel.tvChannels.collectAsState()
-    val loadingTv by viewModel.loadingTv.collectAsState()
-    val tvError by viewModel.tvError.collectAsState()
-    val tvSearch by viewModel.tvSearch.collectAsState()
-    val selectedTvCountry by viewModel.selectedTvCountry.collectAsState()
-    val favoriteTvIds by viewModel.favoriteTvIds.collectAsState()
+    val playlists by viewModel.playlists.collectAsState()
+    val activePlaylistId by viewModel.activePlaylistId.collectAsState()
+    val loadingPlaylist by viewModel.loadingPlaylist.collectAsState()
+    val playlistError by viewModel.playlistError.collectAsState()
+    val playlistSearch by viewModel.playlistSearch.collectAsState()
+    val selectedPlaylistGroup by viewModel.selectedPlaylistGroup.collectAsState()
+    val favoriteChannelIds by viewModel.favoriteChannelIds.collectAsState()
+    val recentChannelIds by viewModel.recentChannelIds.collectAsState()
     val savedIds by viewModel.savedIds.collectAsState()
     val pinnedMultiViewIds by viewModel.pinnedMultiViewIds.collectAsState()
     val favoriteNames by viewModel.favoriteNames.collectAsState()
@@ -163,6 +165,9 @@ fun JKSportAppRoot(
     val activeAlertBanner by viewModel.activeAlertBanner.collectAsState()
     val hasNotifPermission by viewModel.hasNotifPermission.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val hasPinLock by viewModel.hasPinLock.collectAsState()
+    val isVaultLocked by viewModel.isVaultLocked.collectAsState()
+    val pinLockError by viewModel.pinLockError.collectAsState()
     val playerSession by viewModel.playerSession.collectAsState()
     val activeMatchDetail by viewModel.activeMatchDetail.collectAsState()
     val loadingDetail by viewModel.loadingDetail.collectAsState()
@@ -174,6 +179,13 @@ fun JKSportAppRoot(
     var showMultiViewBar by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
+
+    val allPlaylistChannels = remember(playlists) {
+        playlists.flatMap { it.channels }
+    }
+    val activePlaylistChannels = remember(playlists, activePlaylistId) {
+        (playlists.find { it.id == activePlaylistId } ?: playlists.firstOrNull())?.channels.orEmpty()
+    }
 
     JKSportTheme(darkTheme = settings.darkTheme) {
         if (showSplash) {
@@ -189,6 +201,20 @@ fun JKSportAppRoot(
                     showPrivacyViewer = false
                 },
                 onClose = { showPrivacyViewer = false }
+            )
+            return@JKSportTheme
+        }
+
+        if (isVaultLocked && (settings.fingerprintLockEnabled || hasPinLock)) {
+            FingerprintVaultLockScreen(
+                fingerprintEnabled = settings.fingerprintLockEnabled,
+                hasPinLock = hasPinLock,
+                canUseBiometrics = canUseBiometrics,
+                pinError = pinLockError,
+                onClearError = viewModel::clearPinLockError,
+                onSubmitPin = viewModel::verifyPinAndUnlock,
+                onTriggerBiometric = onTriggerBiometric,
+                onBiometricUnlocked = viewModel::unlockViaBiometric
             )
             return@JKSportTheme
         }
@@ -230,7 +256,7 @@ fun JKSportAppRoot(
                     selectedSport = selectedSport,
                     enabledSports = sports.filter { enabledSports.contains(it.id) },
                     liveCount = matches.count { it.status == MatchStatus.LIVE },
-                    tvCount = tvChannels.size,
+                    playlistChannelCount = allPlaylistChannels.size,
                     savedCount = savedIds.size,
                     settings = settings,
                     showMultiViewBar = showMultiViewBar,
@@ -313,13 +339,8 @@ fun JKSportAppRoot(
                                 }
                             }
                             IconButton(onClick = {
-                                when (activeTab) {
-                                    AppTab.TV -> viewModel.refreshTvChannels()
-                                    else -> {
-                                        viewModel.refreshMatches()
-                                        viewModel.refreshSportsCounts()
-                                    }
-                                }
+                                viewModel.refreshMatches()
+                                viewModel.refreshSportsCounts()
                             }) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
                             }
@@ -373,7 +394,7 @@ fun JKSportAppRoot(
                         val selected = activeTab == tab
                         val icon = when (tab) {
                             AppTab.MATCHES -> Icons.Rounded.SportsTennis
-                            AppTab.TV -> Icons.Rounded.LiveTv
+                            AppTab.PLAYLISTS -> Icons.Rounded.PlaylistPlay
                             AppTab.SAVED -> Icons.Rounded.Bookmark
                             AppTab.SETTINGS -> Icons.Rounded.Settings
                         }
@@ -479,7 +500,7 @@ fun JKSportAppRoot(
                             scheduleFilter = scheduleFilter,
                             searchQuery = searchQuery,
                             matches = matches,
-                            tvChannels = tvChannels,
+                            playlistChannels = activePlaylistChannels,
                             loading = loadingMatches,
                             error = matchesError,
                             savedIds = savedIds,
@@ -500,32 +521,42 @@ fun JKSportAppRoot(
                             },
                             onClearMultiViewPins = viewModel::clearMultiViewPins,
                             onOpenMatch = viewModel::openMatchPlayer,
-                            onOpenTvChannel = viewModel::openTvPlayer,
-                            onGoToTvTab = { viewModel.setActiveTab(AppTab.TV) },
+                            onOpenPlaylistChannel = viewModel::openOttChannel,
+                            onGoToPlaylistsTab = { viewModel.setActiveTab(AppTab.PLAYLISTS) },
                             onOpenSettings = { viewModel.setActiveTab(AppTab.SETTINGS) }
                         )
 
-                        AppTab.TV -> LiveTvTabScreen(
-                            channels = tvChannels,
-                            loading = loadingTv,
-                            error = tvError,
-                            search = tvSearch,
-                            selectedCountry = selectedTvCountry,
-                            favoriteTvIds = favoriteTvIds,
-                            onSearchChange = viewModel::setTvSearch,
-                            onSelectCountry = viewModel::setSelectedTvCountry,
-                            onToggleFavoriteTv = viewModel::toggleFavoriteTv,
-                            onRetry = viewModel::refreshTvChannels,
-                            onOpenChannel = viewModel::openTvPlayer
-                        )
+                        AppTab.PLAYLISTS -> {
+                            val launchPlaylistVoiceSearch = rememberVoiceInputLauncher(viewModel::setPlaylistSearch)
+                            OttPlaylistsTabScreen(
+                                playlists = playlists,
+                                activePlaylistId = activePlaylistId,
+                                loading = loadingPlaylist,
+                                error = playlistError,
+                                search = playlistSearch,
+                                selectedGroup = selectedPlaylistGroup,
+                                favoriteChannelIds = favoriteChannelIds,
+                                recentChannelIds = recentChannelIds,
+                                onSearchChange = viewModel::setPlaylistSearch,
+                                onSelectGroup = viewModel::setSelectedPlaylistGroup,
+                                onSelectPlaylist = viewModel::selectPlaylist,
+                                onDeletePlaylist = viewModel::deletePlaylist,
+                                onToggleFavorite = viewModel::toggleFavoriteChannel,
+                                onImportM3uUrl = viewModel::importM3uUrl,
+                                onImportXtream = viewModel::importXtream,
+                                onImportLocalText = viewModel::importLocalM3uText,
+                                onOpenChannel = viewModel::openOttChannel,
+                                onLaunchVoiceSearch = launchPlaylistVoiceSearch
+                            )
+                        }
 
                         AppTab.SAVED -> SavedTabScreen(
                             matches = matches.filter { savedIds.contains(it.id) },
                             favoriteNames = favoriteNames,
                             reminders = reminders,
-                            favoriteChannels = tvChannels.filter { favoriteTvIds.contains(it.id) },
+                            favoriteChannels = allPlaylistChannels.filter { favoriteChannelIds.contains(it.id) },
                             onOpenMatch = viewModel::openMatchPlayer,
-                            onOpenChannel = viewModel::openTvPlayer,
+                            onOpenChannel = viewModel::openOttChannel,
                             onRemoveSaved = viewModel::toggleSavedMatch,
                             onRemoveFavorite = viewModel::toggleFavoriteName,
                             onRemoveReminder = viewModel::removeReminder,
@@ -540,6 +571,8 @@ fun JKSportAppRoot(
                             favoriteNames = favoriteNames,
                             reminders = reminders,
                             hasNotifPermission = hasNotifPermission,
+                            hasPinLock = hasPinLock,
+                            canUseBiometrics = canUseBiometrics,
                             onUpdateSettings = viewModel::updateSettings,
                             onResetDefaults = viewModel::resetSettings,
                             onToggleSport = viewModel::toggleSportEnabled,
@@ -550,6 +583,10 @@ fun JKSportAppRoot(
                             onRemoveReminder = viewModel::removeReminder,
                             onClearReminders = viewModel::clearReminders,
                             onRequestNotifPermission = onRequestNotificationPermission,
+                            onSetupPin = { pin, enableBio -> viewModel.setupSecurityPin(pin, enableBio) },
+                            onRemoveSecurityLock = viewModel::removeSecurityLock,
+                            onLockNow = viewModel::lockVaultNow,
+                            onTriggerBiometric = onTriggerBiometric,
                             onViewMatches = { viewModel.setActiveTab(AppTab.MATCHES) },
                             onOpenPrivacyPolicy = { showPrivacyViewer = true }
                         )
@@ -578,7 +615,7 @@ private fun rememberVoiceInputLauncher(onResultText: (String) -> Unit): () -> Un
     return {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak team, player, league or TV channel")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak team, player, league or playlist channel")
         }
         runCatching {
             launcher.launch(intent)
@@ -595,7 +632,7 @@ private fun MatchesTabScreen(
     scheduleFilter: ScheduleFilter,
     searchQuery: String,
     matches: List<MatchItem>,
-    tvChannels: List<TvChannel>,
+    playlistChannels: List<OttChannel>,
     loading: Boolean,
     error: String?,
     savedIds: Set<String>,
@@ -614,8 +651,8 @@ private fun MatchesTabScreen(
     onChangeMultiViewLimit: (Int) -> Unit,
     onClearMultiViewPins: () -> Unit,
     onOpenMatch: (MatchItem) -> Unit,
-    onOpenTvChannel: (TvChannel) -> Unit,
-    onGoToTvTab: () -> Unit,
+    onOpenPlaylistChannel: (OttChannel) -> Unit,
+    onGoToPlaylistsTab: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     var showAllTournaments by rememberSaveable { mutableStateOf(false) }
@@ -649,8 +686,8 @@ private fun MatchesTabScreen(
         filtered.filter { it.status == MatchStatus.UPCOMING }.take(14)
     }
 
-    val topTvRail = remember(tvChannels) {
-        tvChannels.take(12)
+    val topChannelsRail = remember(playlistChannels) {
+        playlistChannels.take(12)
     }
 
     val multiViewMatches = remember(settings.multiViewLimit, allLiveUnfiltered, pinnedMultiViewIds, scheduleFilter) {
@@ -1010,8 +1047,8 @@ private fun MatchesTabScreen(
             }
         }
 
-        // 4. RAIL 2: Top Sports TV Channels (Quick Channel Strip)
-        if (topTvRail.isNotEmpty()) {
+        // 4. RAIL 2: Playlists & Channels Quick Strip
+        if (topChannelsRail.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -1020,7 +1057,7 @@ private fun MatchesTabScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Top Sports TV",
+                            text = "Playlists & Channels",
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 18.sp
@@ -1030,19 +1067,19 @@ private fun MatchesTabScreen(
                             color = BrandCyan,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
-                            modifier = Modifier.clickable(onClick = onGoToTvTab)
+                            modifier = Modifier.clickable(onClick = onGoToPlaylistsTab)
                         )
                     }
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(topTvRail, key = { "tv-rail-${it.id}" }) { ch ->
+                        items(topChannelsRail, key = { "pl-rail-${it.id}" }) { ch ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .width(122.dp)
                                     .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                                    .clickable { onOpenTvChannel(ch) }
+                                    .clickable { onOpenPlaylistChannel(ch) }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(10.dp),
@@ -1057,9 +1094,9 @@ private fun MatchesTabScreen(
                                             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (ch.image.isNotBlank()) {
+                                        if (ch.logo.isNotBlank()) {
                                             AsyncImage(
-                                                model = ch.image,
+                                                model = ch.logo,
                                                 contentDescription = ch.name,
                                                 contentScale = ContentScale.Fit,
                                                 modifier = Modifier.size(40.dp)
@@ -1077,7 +1114,7 @@ private fun MatchesTabScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = ch.country.ifBlank { "Sports TV" },
+                                        text = ch.group.ifBlank { "Playlist" },
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 10.sp,
                                         maxLines = 1,
@@ -1827,363 +1864,13 @@ private fun TeamScoreLine(name: String, logo: String, score: String, serving: Bo
 }
 
 @Composable
-private fun LiveTvTabScreen(
-    channels: List<TvChannel>,
-    loading: Boolean,
-    error: String?,
-    search: String,
-    selectedCountry: String,
-    favoriteTvIds: Set<String>,
-    onSearchChange: (String) -> Unit,
-    onSelectCountry: (String) -> Unit,
-    onToggleFavoriteTv: (String) -> Unit,
-    onRetry: () -> Unit,
-    onOpenChannel: (TvChannel) -> Unit
-) {
-    val launchVoiceSearch = rememberVoiceInputLauncher(onSearchChange)
-
-    val countries = remember(channels) {
-        channels.groupingBy { it.country }.eachCount()
-            .entries.sortedByDescending { it.value }
-            .map { it.key }
-    }
-
-    val featuredNetworks = remember(channels) {
-        val re = Regex("willow|star sports|sky sports|espn|bein|tnt|sony|dazn|fox", RegexOption.IGNORE_CASE)
-        val matched = channels.filter { re.containsMatchIn(it.name) }
-        (if (matched.size >= 5) matched else channels).take(12)
-    }
-
-    val filtered = remember(channels, search, selectedCountry, favoriteTvIds) {
-        val q = search.trim().lowercase()
-        channels.filter { ch ->
-            val countryOk = when (selectedCountry) {
-                "All" -> true
-                "Favorites" -> favoriteTvIds.contains(ch.id)
-                else -> ch.country.equals(selectedCountry, ignoreCase = true)
-            }
-            val qOk = q.isEmpty() ||
-                ch.name.lowercase().contains(q) ||
-                ch.country.lowercase().contains(q) ||
-                ch.category.lowercase().contains(q)
-            countryOk && qOk
-        }.sortedByDescending { favoriteTvIds.contains(it.id) }
-    }
-
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 155.dp),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        // 1. Spotlight Live TV Banner (Scrolls smoothly on swipe up)
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1428)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, BrandCyan.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF102042), Color(0xFF091226), Color(0xFF060913))
-                            )
-                        )
-                        .padding(16.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            color = CrimsonLive.copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(Icons.Rounded.Radio, contentDescription = null, tint = CrimsonLive, modifier = Modifier.size(12.dp))
-                                Text(
-                                    text = "24/7 LIVE SPORTS TV",
-                                    color = CrimsonLive,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Global Sports & Broadcast TV",
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 20.sp
-                        )
-                        Text(
-                            text = "${filtered.size} channels ready · ${favoriteTvIds.size} starred · Ad-free HD",
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 12.sp
-                        )
-                        val leadChannel = featuredNetworks.firstOrNull() ?: filtered.firstOrNull()
-                        if (leadChannel != null) {
-                            Button(
-                                onClick = { onOpenChannel(leadChannel) },
-                                colors = ButtonDefaults.buttonColors(containerColor = BrandCyan),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().height(42.dp)
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = OnAccentDark)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Watch ${leadChannel.name}",
-                                    color = OnAccentDark,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Search + Voice
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            OutlinedTextField(
-                value = search,
-                onValueChange = onSearchChange,
-                singleLine = true,
-                placeholder = { Text("Search ${channels.size} TV channels (Willow, Sky, Star, ESPN)...", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (search.isNotEmpty()) {
-                            IconButton(onClick = { onSearchChange("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear")
-                            }
-                        }
-                        IconButton(onClick = launchVoiceSearch) {
-                            Icon(Icons.Rounded.Mic, contentDescription = "Voice Search TV", tint = BrandCyan)
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // 3. Country & Favorites Filter Chips
-        if (countries.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        ChipPill(
-                            label = "All (${channels.size})",
-                            selected = selectedCountry == "All",
-                            onClick = { onSelectCountry("All") }
-                        )
-                    }
-                    item {
-                        ChipPill(
-                            label = "★ Starred (${favoriteTvIds.size})",
-                            selected = selectedCountry == "Favorites",
-                            onClick = { onSelectCountry("Favorites") }
-                        )
-                    }
-                    items(countries.take(15), key = { "c-$it" }) { country ->
-                        ChipPill(
-                            label = country,
-                            selected = selectedCountry == country,
-                            onClick = { onSelectCountry(country) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. Featured Networks Horizontal Rail
-        if (featuredNetworks.isNotEmpty() && search.isBlank() && selectedCountry == "All") {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Featured Sports Networks",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 17.sp
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(featuredNetworks, key = { "feat-net-${it.id}" }) { ch ->
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .width(126.dp)
-                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                                    .clickable { onOpenChannel(ch) }
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(ObsidianBg)
-                                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (ch.image.isNotBlank()) {
-                                            AsyncImage(
-                                                model = ch.image,
-                                                contentDescription = ch.name,
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier.size(38.dp)
-                                            )
-                                        } else {
-                                            Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = BrandCyan)
-                                        }
-                                    }
-                                    Text(
-                                        text = ch.name,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "LIVE TV",
-                                        color = CrimsonLive,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5. Loading / Error / Channel Grid
-        when {
-            loading && channels.isEmpty() -> {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = BrandCyan)
-                    }
-                }
-            }
-
-            error != null && channels.isEmpty() -> {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(24.dp)) {
-                        Text(error, color = MaterialTheme.colorScheme.onSurface)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(containerColor = BrandCyan)) {
-                            Text("Retry", color = OnAccentDark, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                items(filtered, key = { it.id }) { ch ->
-                    val isFav = favoriteTvIds.contains(ch.id)
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                            .clickable { onOpenChannel(ch) }
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(58.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ObsidianBg)
-                                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (ch.image.isNotBlank()) {
-                                    AsyncImage(
-                                        model = ch.image,
-                                        contentDescription = ch.name,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize().padding(8.dp)
-                                    )
-                                } else {
-                                    Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = BrandCyan)
-                                }
-
-                                IconButton(
-                                    onClick = { onToggleFavoriteTv(ch.id) },
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                        contentDescription = "Favorite Channel",
-                                        tint = if (isFav) BrandGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = ch.name,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = ch.country.ifBlank { ch.category },
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "▶ Watch",
-                                    color = BrandCyan,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SavedTabScreen(
     matches: List<MatchItem>,
     favoriteNames: List<String>,
     reminders: List<MatchReminder>,
-    favoriteChannels: List<TvChannel>,
+    favoriteChannels: List<OttChannel>,
     onOpenMatch: (MatchItem) -> Unit,
-    onOpenChannel: (TvChannel) -> Unit,
+    onOpenChannel: (OttChannel) -> Unit,
     onRemoveSaved: (String) -> Unit,
     onRemoveFavorite: (String) -> Unit,
     onRemoveReminder: (String) -> Unit,
@@ -2233,7 +1920,7 @@ private fun SavedTabScreen(
                             fontSize = 22.sp
                         )
                         Text(
-                            text = "${matches.size} Saved · ${favoriteChannels.size} TV · ${reminders.size} Reminders · ${favoriteNames.size} Teams",
+                            text = "${matches.size} Saved · ${favoriteChannels.size} Channels · ${reminders.size} Reminders · ${favoriteNames.size} Teams",
                             color = Color(0xFFCBD5E1),
                             fontSize = 12.sp
                         )
@@ -2280,7 +1967,7 @@ private fun SavedTabScreen(
         if (favoriteChannels.isNotEmpty()) {
             item {
                 Text(
-                    text = "Pinned TV Channels (${favoriteChannels.size})",
+                    text = "Starred Playlist Channels (${favoriteChannels.size})",
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 17.sp
@@ -2426,6 +2113,8 @@ private fun SettingsTabScreen(
     favoriteNames: List<String>,
     reminders: List<MatchReminder>,
     hasNotifPermission: Boolean,
+    hasPinLock: Boolean,
+    canUseBiometrics: Boolean,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onToggleSport: (String) -> Unit,
@@ -2436,11 +2125,17 @@ private fun SettingsTabScreen(
     onRemoveReminder: (String) -> Unit,
     onClearReminders: () -> Unit,
     onRequestNotifPermission: () -> Unit,
+    onSetupPin: (pin: String, enableBio: Boolean) -> Boolean,
+    onRemoveSecurityLock: () -> Unit,
+    onLockNow: () -> Unit,
+    onTriggerBiometric: (onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onViewMatches: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit
 ) {
     var subTab by remember { mutableStateOf(SettingsSubTab.PLAYER) }
     var favInput by remember { mutableStateOf("") }
+    var showPinSetupDialog by rememberSaveable { mutableStateOf(false) }
+    val ctx = LocalContext.current
 
     Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // JK Pro Profile & Quick Status Header
@@ -2854,6 +2549,100 @@ private fun SettingsTabScreen(
                             }
                         }
                     }
+
+                    // Biometric Fingerprint Lock & End-to-End Encryption Vault Controls
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .border(1.dp, BrandCyan.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = BrandCyan, modifier = Modifier.size(20.dp))
+                                Column {
+                                    Text("App Security & Encryption Vault", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                    Text("ECDH P-256 + AES-256-GCM + SHA-256 Integrity", color = BrandCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+
+                            SettingSwitchCard(
+                                title = "Fingerprint / App Lock",
+                                subtitle = if (hasPinLock) "Biometric + Salted SHA-256 PIN active" else "Require fingerprint or 4–6 digit PIN to open app",
+                                checked = settings.fingerprintLockEnabled || hasPinLock,
+                                onCheckedChange = { enable ->
+                                    if (enable) {
+                                        if (hasPinLock && canUseBiometrics) {
+                                            onTriggerBiometric(
+                                                { onUpdateSettings { it.copy(fingerprintLockEnabled = true) } },
+                                                { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
+                                            )
+                                        } else {
+                                            showPinSetupDialog = true
+                                        }
+                                    } else {
+                                        onRemoveSecurityLock()
+                                    }
+                                }
+                            )
+
+                            SettingSwitchCard(
+                                title = "Strict E2EE Tunnel Mode",
+                                subtitle = "Reject unencrypted REST fallback; require ECDH + AES-GCM",
+                                checked = settings.e2eeStrictMode,
+                                onCheckedChange = { v -> onUpdateSettings { it.copy(e2eeStrictMode = v) } }
+                            )
+
+                            SettingSwitchCard(
+                                title = "Screen Shield (FLAG_SECURE)",
+                                subtitle = "Block screenshots and screen recording over encrypted streams",
+                                checked = settings.screenShieldEnabled,
+                                onCheckedChange = { v -> onUpdateSettings { it.copy(screenShieldEnabled = v) } }
+                            )
+
+                            if (settings.fingerprintLockEnabled || hasPinLock) {
+                                Text("Auto-Lock Delay", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(0 to "Instant", 60 to "1 min", 300 to "5 min").forEach { (sec, label) ->
+                                        ChipPill(label, settings.lockTimeoutSec == sec) {
+                                            onUpdateSettings { it.copy(lockTimeoutSec = sec) }
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        color = BrandCyan.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).clickable { showPinSetupDialog = true }
+                                    ) {
+                                        Text(
+                                            text = if (hasPinLock) "Change PIN" else "Create PIN",
+                                            color = BrandCyan,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).clickable(onClick = onLockNow)
+                                    ) {
+                                        Text(
+                                            text = "Lock App Now",
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         shape = RoundedCornerShape(14.dp),
@@ -2869,7 +2658,7 @@ private fun SettingsTabScreen(
                                 fontSize = 14.sp
                             )
                             Text(
-                                "Native Kotlin JK Pro • 120Hz Smooth • Android 7–15+ Edge-to-Edge",
+                                "Native Kotlin JK Pro • Hardened E2EE Vault • Android 7–15+ Edge-to-Edge",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp
                             )
@@ -2903,6 +2692,20 @@ private fun SettingsTabScreen(
             }
         }
     }
+
+    if (showPinSetupDialog) {
+        PinSetupDialog(
+            canUseBiometrics = canUseBiometrics,
+            initialBiometric = canUseBiometrics,
+            onDismiss = { showPinSetupDialog = false },
+            onSavePin = { pin, enableBio ->
+                if (onSetupPin(pin, enableBio)) {
+                    showPinSetupDialog = false
+                    Toast.makeText(ctx, "Security Lock activated!", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -2911,7 +2714,7 @@ private fun JkProNavigationDrawer(
     selectedSport: String,
     enabledSports: List<SportCategory>,
     liveCount: Int,
-    tvCount: Int,
+    playlistChannelCount: Int,
     savedCount: Int,
     settings: AppSettings,
     showMultiViewBar: Boolean,
@@ -2982,7 +2785,7 @@ private fun JkProNavigationDrawer(
                         }
                         Surface(color = BrandCyan.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
                             Text(
-                                text = "$tvCount TV",
+                                text = "$playlistChannelCount Channels",
                                 color = BrandCyan,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp,
@@ -3013,7 +2816,7 @@ private fun JkProNavigationDrawer(
                 val active = activeTab == tab
                 val icon = when (tab) {
                     AppTab.MATCHES -> Icons.Rounded.SportsTennis
-                    AppTab.TV -> Icons.Rounded.LiveTv
+                    AppTab.PLAYLISTS -> Icons.Rounded.PlaylistPlay
                     AppTab.SAVED -> Icons.Rounded.Bookmark
                     AppTab.SETTINGS -> Icons.Rounded.Settings
                 }

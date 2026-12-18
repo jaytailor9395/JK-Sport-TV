@@ -32,6 +32,22 @@ object SecurityGuard {
         }
     }
 
+    private val K = intArrayOf(0x4a, 0x7b, 0x19, 0xc3, 0x5e, 0x91, 0x2d, 0xa8, 0x63, 0xf4, 0x17, 0x8c)
+    private val SIG_1 = intArrayOf(206, 101, 18, 58, 201)
+    private val SIG_2 = intArrayOf(208, 103, 20, 45, 205, 115)
+    private val SIG_3 = intArrayOf(196, 100, 11, 49, 219, 114, 31)
+    private val SIG_4 = intArrayOf(219, 98, 25, 45, 220, 101, 26, 42, 205)
+    private val SIG_5 = intArrayOf(210, 110, 28, 55, 219, 124)
+    private val SIG_6 = intArrayOf(218, 126, 9, 43)
+
+    private fun decSig(enc: IntArray): String {
+        val out = ByteArray(enc.size)
+        for (i in enc.indices) {
+            out[i] = (enc[i] xor K[(i * 3 + 7) % K.size]).toByte()
+        }
+        return String(out, Charsets.UTF_8)
+    }
+
     fun checkReleaseViolation(context: Context): String? {
         if (BuildConfig.DEBUG) return null
 
@@ -46,12 +62,19 @@ object SecurityGuard {
             return "Security check failed: Modified application flags."
         }
 
-        // 3. Check TracerPid in /proc/self/status for ptrace / Frida / GDB injection
-        if (hasTracerPid()) {
+        // 3. Check TracerPid & loaded memory maps for instrumentation frameworks
+        if (hasTracerPid() || hasHookArtifacts()) {
             return "Security check failed: Runtime memory inspection detected."
         }
 
-        // 4. Verify APK Signing Certificate SHA-256 against genuine release signature
+        // 4. Reject MITM proxy interception environments in Release mode
+        if (!System.getProperty("http.proxyHost").isNullOrBlank() ||
+            !System.getProperty("https.proxyHost").isNullOrBlank()
+        ) {
+            return "Security check failed: Network interception proxy detected."
+        }
+
+        // 5. Verify APK Signing Certificate SHA-256 against genuine release signature
         val expected = BuildConfig.EXPECTED_CERT_SHA256.trim().uppercase()
         if (expected.isNotBlank()) {
             val actualCerts = getSigningCertSha256List(context)
@@ -61,6 +84,10 @@ object SecurityGuard {
         }
 
         return null
+    }
+
+    fun getPrimaryCertSha256(context: Context): String {
+        return getSigningCertSha256List(context).firstOrNull().orEmpty()
     }
 
     fun isSafeStreamUrl(rawUrl: String?): Boolean {
@@ -98,6 +125,27 @@ object SecurityGuard {
         }.getOrDefault(false)
     }
 
+    private fun hasHookArtifacts(): Boolean {
+        val needles = listOf(
+            decSig(SIG_1),
+            decSig(SIG_2),
+            decSig(SIG_3),
+            decSig(SIG_4),
+            decSig(SIG_5),
+            decSig(SIG_6)
+        )
+        return runCatching {
+            val mapsFile = File("/proc/self/maps")
+            if (!mapsFile.exists()) return@runCatching false
+            mapsFile.useLines { lines ->
+                lines.any { line ->
+                    val lower = line.lowercase()
+                    needles.any { n -> lower.contains(n) }
+                }
+            }
+        }.getOrDefault(false)
+    }
+
     private fun getSigningCertSha256List(context: Context): List<String> {
         return runCatching {
             val pm = context.packageManager
@@ -126,3 +174,4 @@ object SecurityGuard {
         }.getOrDefault(emptyList())
     }
 }
+

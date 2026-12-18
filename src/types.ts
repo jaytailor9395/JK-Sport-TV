@@ -1,4 +1,4 @@
-export type AppTab = 'matches' | 'tv' | 'saved' | 'settings';
+export type AppTab = 'matches' | 'playlists' | 'saved' | 'settings';
 
 export type ScheduleFilter = 'all' | 'live' | 'today' | 'tomorrow';
 
@@ -9,6 +9,8 @@ export type MultiViewLayout = 'auto' | 'master' | 'split2' | 'compact';
 export type SyncIntervalSec = 0 | 15 | 30 | 60;
 
 export type VideoQualityPref = 'auto' | '1080p' | '720p' | '480p' | '360p';
+
+export type LockTimeoutSec = 0 | 30 | 60 | 300;
 
 export interface AppSettings {
   multiViewLayout: MultiViewLayout;
@@ -26,6 +28,11 @@ export interface AppSettings {
   syncIntervalSec: SyncIntervalSec;
   heroAutoSlide: boolean;
   preferredQuality: VideoQualityPref;
+  fingerprintLockEnabled: boolean;
+  biometricUnlockPreferred: boolean;
+  screenShieldEnabled: boolean;
+  lockTimeoutSec: LockTimeoutSec;
+  e2eeStrictMode: boolean;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -44,6 +51,11 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   syncIntervalSec: 30,
   heroAutoSlide: true,
   preferredQuality: 'auto',
+  fingerprintLockEnabled: false,
+  biometricUnlockPreferred: true,
+  screenShieldEnabled: true,
+  lockTimeoutSec: 0,
+  e2eeStrictMode: true,
 };
 
 export interface MatchReminder {
@@ -93,7 +105,9 @@ export interface StreamServer {
   label: string;
   quality: string;
   isHls: boolean;
+  isDash?: boolean;
   playbackUrl: string;
+  licenseUrl?: string;
 }
 
 export interface MatchDetailResponse {
@@ -140,8 +154,31 @@ export interface TvChannel {
   playbackUrl: string;
 }
 
+export interface OttChannel {
+  id: string;
+  num: number;
+  name: string;
+  group: string;
+  logo: string;
+  country: string;
+  isHls: boolean;
+  isDash?: boolean;
+  playbackUrl: string;
+  licenseUrl?: string;
+}
+
+export interface OttPlaylist {
+  id: string;
+  name: string;
+  sourceType: 'm3u' | 'xtream' | 'local' | 'starter';
+  sourceSummary: string;
+  expiresAt?: string;
+  updatedAt: string;
+  channels: OttChannel[];
+}
+
 export interface PlayerSession {
-  mode: 'match' | 'featured' | 'tv';
+  mode: 'match' | 'featured' | 'playlist';
   title: string;
   subtitle: string;
   matchId?: string;

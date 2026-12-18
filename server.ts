@@ -11,6 +11,29 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import zlib from 'zlib';
 import {
+  decryptE2eeEnvelope,
+  encryptE2eeEnvelope,
+  getE2eeSession,
+  isSafePublicHttpUrl as isVaultSafePublicHttpUrl,
+  performE2eeHandshake,
+  sealOpaqueTarget,
+  sha256Hex,
+  unsealOpaqueTarget,
+} from './server/e2eeVault.ts';
+import {
+  ensureHlsRelaySession,
+  getRelaySegmentPath,
+  getRelaySessionKey,
+  touchRelayManifest,
+} from './server/ffmpegRelay.ts';
+import {
+  fetchAndParseM3uUrl,
+  fetchXtreamPlaylist,
+  parseM3uText,
+  sealImageUrlForClient,
+  sealStreamUrlForClient,
+} from './server/ottPlaylistService.ts';
+import {
   fetchGitHubReleaseStatus,
   isAllowedGitHubDownloadUrl,
   pushProjectAndStartApkBuild,
@@ -40,7 +63,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const REQUEST_TIMEOUT_MS = 12000;
+const REQUEST_TIMEOUT_MS = 22000;
+const relayTokenToKey = new Map<string, string>();
 
 export interface SportCategory {
   id: string;
@@ -385,16 +409,16 @@ async function fetchLiveliveSportFallback(sportId: string): Promise<NormalizedMa
           const fallbackServers = rawStreams
             .filter((s) => s.url && isSafeHttpUrl(s.url))
             .map((s) => {
-              const isHls = /\.m3u8(\?|$)/i.test(s.url);
-              const canProxy = isHls && Boolean(isAllowedHlsUrl(s.url));
+              const sealed = sealStreamUrlForClient(s.url);
               return {
                 id: s.id,
                 label: s.label,
                 quality: s.quality,
-                isHls,
-                playbackUrl: canProxy ? `/api/hls?url=${encodeURIComponent(s.url)}` : s.url,
+                isHls: sealed.isHls,
+                playbackUrl: sealed.playbackUrl,
               };
-            });
+            })
+            .filter((s) => Boolean(s.playbackUrl));
 
           if (fallbackServers.length === 0) return null;
 
@@ -488,8 +512,8 @@ async function fetchSportMatches(sportId: string, forceRefresh = false): Promise
         title: `${homeName} vs ${awayName}`,
         homeName,
         awayName,
-        homeLogo: homePkId ? `https://cdn2.ovbstdn.com/onexbet/pk${encodeURIComponent(String(homePkId))}.png` : '',
-        awayLogo: awayPkId ? `https://cdn2.ovbstdn.com/onexbet/pk${encodeURIComponent(String(awayPkId))}.png` : '',
+        homeLogo: homePkId ? sealImageUrlForClient(`https://cdn2.ovbstdn.com/onexbet/pk${encodeURIComponent(String(homePkId))}.png`) : '',
+        awayLogo: awayPkId ? sealImageUrlForClient(`https://cdn2.ovbstdn.com/onexbet/pk${encodeURIComponent(String(awayPkId))}.png`) : '',
         homeScore,
         awayScore,
         setsHome,
@@ -531,19 +555,29 @@ async function fetchSportMatches(sportId: string, forceRefresh = false): Promise
   return [];
 }
 
-function rewritePlaylistUri(rawUri: string, baseUrl: URL): string {
+function rewritePlaylistUriOpaque(
+  rawUri: string,
+  baseUrl: URL,
+  headers?: Record<string, string>
+): string {
   try {
     const resolved = new URL(rawUri, baseUrl).toString();
-    if (isAllowedHlsUrl(resolved)) {
-      return `/api/hls?url=${encodeURIComponent(resolved)}`;
+    const safe = isVaultSafePublicHttpUrl(resolved);
+    if (safe) {
+      const token = sealOpaqueTarget(safe.toString(), 'hls', undefined, headers);
+      return `/api/v2/m/${token}`;
     }
-    return isSafeHttpUrl(resolved) ? resolved : rawUri;
+    return rawUri;
   } catch {
     return rawUri;
   }
 }
 
-function rewriteM3u8Content(content: string, baseUrl: URL): string {
+function rewriteM3u8Content(
+  content: string,
+  baseUrl: URL,
+  headers?: Record<string, string>
+): string {
   return content
     .split(/\r?\n/)
     .map((line) => {
@@ -551,10 +585,10 @@ function rewriteM3u8Content(content: string, baseUrl: URL): string {
       if (!trimmed) return line;
       if (trimmed.startsWith('#')) {
         return line.replace(/URI="([^"]+)"/g, (_match, uri: string) => {
-          return `URI="${rewritePlaylistUri(uri, baseUrl)}"`;
+          return `URI="${rewritePlaylistUriOpaque(uri, baseUrl, headers)}"`;
         });
       }
-      return rewritePlaylistUri(trimmed, baseUrl);
+      return rewritePlaylistUriOpaque(trimmed, baseUrl, headers);
     })
     .join('\n');
 }
@@ -686,7 +720,7 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json());
+  app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
 
   const AUTH_COOKIE_OPTIONS = {
@@ -710,8 +744,9 @@ async function startServer() {
       return;
     }
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-JK-Session, X-JK-Sha256');
+    res.setHeader('Access-Control-Expose-Headers', 'X-JK-Sha256');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
@@ -1382,16 +1417,12 @@ async function startServer() {
     }
   });
 
-  // 1. All 17 sports with live & total counts
-  app.get('/api/sports', async (req, res) => {
-    const force = req.query.refresh === '1';
+  // Shared payload builders used by both E2EE RPC and legacy REST endpoints
+  async function getSportsSummaryPayload(force = false) {
     const cacheKey = 'sports_summary_all17';
     if (!force) {
-      const cached = getCached<unknown>(cacheKey);
-      if (cached) {
-        res.json(cached);
-        return;
-      }
+      const cached = getCached<{ categories: Array<SportCategory & { totalCount: number; liveCount: number }>; updatedAt: string }>(cacheKey);
+      if (cached) return cached;
     }
 
     const results = await Promise.allSettled(
@@ -1422,16 +1453,13 @@ async function startServer() {
 
     const payload = { categories, updatedAt: new Date().toISOString() };
     setCached(cacheKey, payload, 45 * 1000);
-    res.json(payload);
-  });
+    return payload;
+  }
 
-  // 2. Matches for a specific sport, or multi-sport comma-separated (?sports=tennis,cricket), or 'all'
-  app.get('/api/matches/:sportId', async (req, res) => {
-    const sportId = String(req.params.sportId || '').toLowerCase();
-    const force = req.query.refresh === '1';
+  async function getMatchesPayload(sportIdInput: string, rawSports: string, force = false) {
+    const sportId = sportIdInput.toLowerCase();
 
     if (sportId === 'all' || sportId === 'selected') {
-      const rawSports = typeof req.query.sports === 'string' ? req.query.sports : '';
       const requested = rawSports
         .split(',')
         .map((s) => s.trim().toLowerCase())
@@ -1443,172 +1471,145 @@ async function startServer() {
       const cacheKey = `matches_multi_${targetSports.slice().sort().join('_')}`;
       if (!force) {
         const cached = getCached<{ items: NormalizedMatch[]; updatedAt: string }>(cacheKey);
-        if (cached) {
-          res.json(cached);
-          return;
-        }
+        if (cached) return cached;
       }
 
-      try {
-        const settled = await Promise.allSettled(
-          targetSports.map((id) => fetchSportMatches(id, force))
-        );
-        const mergedMap = new Map<string, NormalizedMatch>();
-        for (const r of settled) {
-          if (r.status !== 'fulfilled') continue;
-          for (const item of r.value) {
-            if (!mergedMap.has(item.id)) {
-              mergedMap.set(item.id, item);
-            }
+      const settled = await Promise.allSettled(
+        targetSports.map((id) => fetchSportMatches(id, force))
+      );
+      const mergedMap = new Map<string, NormalizedMatch>();
+      for (const r of settled) {
+        if (r.status !== 'fulfilled') continue;
+        for (const item of r.value) {
+          if (!mergedMap.has(item.id)) {
+            mergedMap.set(item.id, item);
           }
         }
-        const allItems = Array.from(mergedMap.values()).sort((a, b) => {
-          if (a.status === 'live' && b.status !== 'live') return -1;
-          if (a.status !== 'live' && b.status === 'live') return 1;
-          return a.startIso.localeCompare(b.startIso);
-        });
-        const payload = { items: allItems, updatedAt: new Date().toISOString() };
-        setCached(cacheKey, payload, 45 * 1000);
-        res.json(payload);
-        return;
-      } catch {
-        res.status(502).json({ error: 'Failed to load live sports feed' });
-        return;
       }
+      const allItems = Array.from(mergedMap.values()).sort((a, b) => {
+        if (a.status === 'live' && b.status !== 'live') return -1;
+        if (a.status !== 'live' && b.status === 'live') return 1;
+        return a.startIso.localeCompare(b.startIso);
+      });
+      const payload = { items: allItems, updatedAt: new Date().toISOString() };
+      setCached(cacheKey, payload, 45 * 1000);
+      return payload;
     }
 
     if (!SPORT_IDS.has(sportId)) {
-      res.status(400).json({ error: 'Unsupported sport category' });
-      return;
+      throw new Error('UNSUPPORTED_SPORT');
     }
 
-    try {
-      const items = await fetchSportMatches(sportId, force);
-      res.json({ items, updatedAt: new Date().toISOString() });
-    } catch {
-      res.status(502).json({ error: 'Unable to fetch matches from upstream provider' });
-    }
-  });
+    const items = await fetchSportMatches(sportId, force);
+    return { items, updatedAt: new Date().toISOString() };
+  }
 
-  // 3. Match detail & stream resolver
-  app.get('/api/match/:id', async (req, res) => {
-    const rawId = String(req.params.id || '');
+  async function getMatchDetailPayload(rawId: string) {
     if (!/^\d{1,12}$/.test(rawId)) {
-      res.status(400).json({ error: 'Invalid match ID' });
-      return;
+      throw new Error('INVALID_MATCH_ID');
     }
 
-    try {
-      interface UpstreamMatchDetail {
-        item?: {
-          id: number;
-          name?: string;
-          start?: string;
-          end?: string;
-          status?: string;
-          match_status?: string;
-          description?: string;
-          location?: string;
-          time_sec?: number;
-          home?: { pk_id?: number; name?: string };
-          away?: { pk_id?: number; name?: string };
-          score?: Array<Record<string, unknown>>;
-          ls?: string[];
-          sp?: Array<{ type?: number; url?: string }>;
+    interface UpstreamMatchDetail {
+      item?: {
+        id: number;
+        name?: string;
+        start?: string;
+        end?: string;
+        status?: string;
+        match_status?: string;
+        description?: string;
+        location?: string;
+        time_sec?: number;
+        home?: { pk_id?: number; name?: string };
+        away?: { pk_id?: number; name?: string };
+        score?: Array<Record<string, unknown>>;
+        ls?: string[];
+        sp?: Array<{ type?: number; url?: string }>;
+      };
+    }
+
+    const data = await fetchJsonWithTimeout<UpstreamMatchDetail>(
+      `https://api.onsport365.live/v5/matches/view?lang=en&id=${encodeURIComponent(rawId)}`
+    );
+
+    if (!data.item) {
+      throw new Error('MATCH_NOT_FOUND');
+    }
+
+    const item = data.item;
+    const rawStreams = Array.isArray(item.ls) ? item.ls : [];
+    const servers = rawStreams
+      .filter((u) => typeof u === 'string' && isSafeHttpUrl(u))
+      .map((url, idx) => {
+        const sealed = sealStreamUrlForClient(url);
+        return {
+          id: `srv-${idx + 1}`,
+          label: `Server ${idx + 1}`,
+          quality: idx === 0 ? 'HD' : 'Backup',
+          isHls: sealed.isHls,
+          playbackUrl: sealed.playbackUrl,
         };
-      }
+      })
+      .filter((s) => Boolean(s.playbackUrl));
 
-      const data = await fetchJsonWithTimeout<UpstreamMatchDetail>(
-        `https://api.onsport365.live/v5/matches/view?lang=en&id=${encodeURIComponent(rawId)}`
-      );
+    const homeId = item.home?.pk_id ? String(item.home.pk_id) : '';
+    const awayId = item.away?.pk_id ? String(item.away.pk_id) : '';
+    const {
+      homeScore,
+      awayScore,
+      setsHome,
+      setsAway,
+      gameHome,
+      gameAway,
+      servingTeam,
+      periods,
+    } = extractMatchScore({
+      id: item.id,
+      home: item.home,
+      away: item.away,
+      score: item.score,
+    });
 
-      if (!data.item) {
-        res.status(404).json({ error: 'Match stream not found' });
-        return;
-      }
+    const trackerUrl =
+      Array.isArray(item.sp) && item.sp[0]?.url && isSafeHttpUrl(item.sp[0].url)
+        ? sealStreamUrlForClient(item.sp[0].url).playbackUrl || null
+        : null;
 
-      const item = data.item;
-      const rawStreams = Array.isArray(item.ls) ? item.ls : [];
-      const servers = rawStreams
-        .filter((u) => typeof u === 'string' && isSafeHttpUrl(u))
-        .map((url, idx) => {
-          const isHls = /\.m3u8(\?|$)/i.test(url);
-          const canProxy = isHls && Boolean(isAllowedHlsUrl(url));
-          return {
-            id: `srv-${idx + 1}`,
-            label: `Server ${idx + 1}`,
-            quality: idx === 0 ? 'HD' : 'Backup',
-            isHls,
-            playbackUrl: canProxy ? `/api/hls?url=${encodeURIComponent(url)}` : url,
-          };
-        });
+    return {
+      id: String(item.id),
+      title: `${item.home?.name || 'Home'} vs ${item.away?.name || 'Away'}`,
+      homeName: item.home?.name || 'Home',
+      awayName: item.away?.name || 'Away',
+      homeLogo: homeId ? sealImageUrlForClient(`https://cdn2.ovbstdn.com/onexbet/pk${encodeURIComponent(homeId)}.png`) : '',
+      awayLogo: awayId ? sealImageUrlForClient(`https://cdn2.ovbstdn.com/onexbet/pk${encodeURIComponent(awayId)}.png`) : '',
+      homeScore,
+      awayScore,
+      setsHome,
+      setsAway,
+      gameHome,
+      gameAway,
+      servingTeam,
+      periods,
+      status: normalizeMatchStatus(item.status),
+      matchStatus: typeof item.match_status === 'string' ? item.match_status : '',
+      venue: typeof item.location === 'string' ? item.location : '',
+      description: typeof item.description === 'string' ? item.description : '',
+      clockLabel:
+        item.status === 'live' && item.time_sec && item.time_sec > 0
+          ? `${Math.floor(item.time_sec / 60)}'`
+          : item.status === 'live'
+            ? 'LIVE'
+            : '',
+      trackerUrl,
+      servers,
+    };
+  }
 
-      const homeId = item.home?.pk_id ? String(item.home.pk_id) : '';
-      const awayId = item.away?.pk_id ? String(item.away.pk_id) : '';
-      const {
-        homeScore,
-        awayScore,
-        setsHome,
-        setsAway,
-        gameHome,
-        gameAway,
-        servingTeam,
-        periods,
-      } = extractMatchScore({
-        id: item.id,
-        home: item.home,
-        away: item.away,
-        score: item.score,
-      });
-
-      const trackerUrl =
-        Array.isArray(item.sp) && item.sp[0]?.url && isSafeHttpUrl(item.sp[0].url)
-          ? item.sp[0].url
-          : null;
-
-      res.json({
-        id: String(item.id),
-        title: `${item.home?.name || 'Home'} vs ${item.away?.name || 'Away'}`,
-        homeName: item.home?.name || 'Home',
-        awayName: item.away?.name || 'Away',
-        homeLogo: homeId ? `https://cdn2.ovbstdn.com/onexbet/pk${encodeURIComponent(homeId)}.png` : '',
-        awayLogo: awayId ? `https://cdn2.ovbstdn.com/onexbet/pk${encodeURIComponent(awayId)}.png` : '',
-        homeScore,
-        awayScore,
-        setsHome,
-        setsAway,
-        gameHome,
-        gameAway,
-        servingTeam,
-        periods,
-        status: normalizeMatchStatus(item.status),
-        matchStatus: typeof item.match_status === 'string' ? item.match_status : '',
-        venue: typeof item.location === 'string' ? item.location : '',
-        description: typeof item.description === 'string' ? item.description : '',
-        clockLabel:
-          item.status === 'live' && item.time_sec && item.time_sec > 0
-            ? `${Math.floor(item.time_sec / 60)}'`
-            : item.status === 'live'
-              ? 'LIVE'
-              : '',
-        trackerUrl,
-        servers,
-      });
-    } catch {
-      res.status(502).json({ error: 'Unable to resolve match stream servers' });
-    }
-  });
-
-  // 4. Featured livelive24 events across all categories (filtered client-side by selected sports)
-  app.get('/api/featured', async (req, res) => {
-    const force = req.query.refresh === '1';
+  async function getFeaturedPayload(force = false) {
     const cacheKey = 'featured_events_all';
     if (!force) {
-      const cached = getCached<unknown>(cacheKey);
-      if (cached) {
-        res.json(cached);
-        return;
-      }
+      const cached = getCached<{ items: unknown[]; updatedAt: string }>(cacheKey);
+      if (cached) return cached;
     }
 
     interface RawFeaturedItem {
@@ -1663,16 +1664,16 @@ async function startServer() {
           const validServers = rawStreams
             .filter((s) => s.url && isSafeHttpUrl(s.url))
             .map((s) => {
-              const isHls = /\.m3u8(\?|$)/i.test(s.url);
-              const canProxy = isHls && Boolean(isAllowedHlsUrl(s.url));
+              const sealed = sealStreamUrlForClient(s.url);
               return {
                 id: s.id,
                 label: s.label,
                 quality: s.quality,
-                isHls,
-                playbackUrl: canProxy ? `/api/hls?url=${encodeURIComponent(s.url)}` : s.url,
+                isHls: sealed.isHls,
+                playbackUrl: sealed.playbackUrl,
               };
-            });
+            })
+            .filter((s) => Boolean(s.playbackUrl));
 
           return {
             id: `${entry.file}-${idx}-${ev.match_id || 'ev'}`,
@@ -1693,157 +1694,704 @@ async function startServer() {
 
     const payload = { items, updatedAt: new Date().toISOString() };
     setCached(cacheKey, payload, 90 * 1000);
+    return payload;
+  }
+
+  // 1. All 17 sports with live & total counts
+  app.get('/api/sports', async (req, res) => {
+    const force = req.query.refresh === '1';
+    const payload = await getSportsSummaryPayload(force);
     res.json(payload);
   });
 
-  // 5. Global Sports & Live TV channels (single-flight + retry + stale/disk fallback)
-  const TV_CACHE_KEY = 'sports_tv_channels_all';
-  const TV_DISK_CACHE_FILE = path.join(os.tmpdir(), 'jksport-tv-cache.json');
-  type TvChannelsPayload = {
-    channels: Array<{
-      id: string;
-      name: string;
-      image: string;
-      country: string;
-      category: string;
-      isHls: boolean;
-      playbackUrl: string;
-    }>;
-    updatedAt: string;
-  };
-  let tvInFlightPromise: Promise<TvChannelsPayload> | null = null;
-
-  function readDiskTvCache(): TvChannelsPayload | null {
+  // 2. Matches for a specific sport, or multi-sport comma-separated (?sports=tennis,cricket), or 'all'
+  app.get('/api/matches/:sportId', async (req, res) => {
+    const sportId = String(req.params.sportId || '').toLowerCase();
+    const force = req.query.refresh === '1';
+    const rawSports = typeof req.query.sports === 'string' ? req.query.sports : '';
     try {
-      if (!fs.existsSync(TV_DISK_CACHE_FILE)) return null;
-      const parsed = JSON.parse(fs.readFileSync(TV_DISK_CACHE_FILE, 'utf8')) as TvChannelsPayload;
-      if (parsed && Array.isArray(parsed.channels) && parsed.channels.length > 0) {
-        return parsed;
+      const payload = await getMatchesPayload(sportId, rawSports, force);
+      res.json(payload);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'UNSUPPORTED_SPORT') {
+        res.status(400).json({ error: 'Unsupported sport category' });
+        return;
       }
-    } catch {
-      // ignore corrupt temp cache
+      res.status(502).json({ error: 'Failed to load live sports feed' });
+    }
+  });
+
+  // 3. Match detail & stream resolver
+  app.get('/api/match/:id', async (req, res) => {
+    const rawId = String(req.params.id || '');
+    try {
+      const payload = await getMatchDetailPayload(rawId);
+      res.json(payload);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'INVALID_MATCH_ID') {
+        res.status(400).json({ error: 'Invalid match ID' });
+        return;
+      }
+      if (err instanceof Error && err.message === 'MATCH_NOT_FOUND') {
+        res.status(404).json({ error: 'Match stream not found' });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to resolve match stream servers' });
+    }
+  });
+
+  // 4. Featured events across all categories
+  app.get('/api/featured', async (req, res) => {
+    const force = req.query.refresh === '1';
+    const payload = await getFeaturedPayload(force);
+    res.json(payload);
+  });
+
+  // 5. Built-in Live TV channels removed — users load their own OTT playlists via M3U / Xtream
+  app.get('/api/tv', (_req, res) => {
+    res.json({ channels: [], updatedAt: new Date().toISOString() });
+  });
+
+  app.get('/api/playlists/starter', (_req, res) => {
+    res.json({ name: '', channels: [], updatedAt: new Date().toISOString() });
+  });
+
+  app.post('/api/playlists/import-m3u', async (req, res) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!url) {
+      res.status(400).json({ error: 'Playlist M3U/M3U8 URL is required' });
+      return;
+    }
+    try {
+      const channels = await fetchAndParseM3uUrl(url);
+      res.json({ channels, count: channels.length, updatedAt: new Date().toISOString() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to import M3U playlist',
+      });
+    }
+  });
+
+  app.post('/api/playlists/import-xtream', async (req, res) => {
+    const serverUrl = typeof req.body?.serverUrl === 'string' ? req.body.serverUrl.trim() : '';
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+    try {
+      const result = await fetchXtreamPlaylist({ serverUrl, username, password });
+      res.json({ ...result, count: result.channels.length, updatedAt: new Date().toISOString() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to import Xtream playlist',
+      });
+    }
+  });
+
+  app.post('/api/playlists/parse-text', (req, res) => {
+    const content = typeof req.body?.content === 'string' ? req.body.content : '';
+    if (!content.trim()) {
+      res.status(400).json({ error: 'Playlist text content is empty' });
+      return;
+    }
+    const channels = parseM3uText(content, 'local');
+    if (channels.length === 0) {
+      res.status(400).json({ error: 'No playable stream links found in M3U content' });
+      return;
+    }
+    res.json({ channels, count: channels.length, updatedAt: new Date().toISOString() });
+  });
+
+  // 5b. True End-to-End Encrypted Session Handshake (ECDH P-256 + HKDF-SHA256 + AES-256-GCM + SHA-256)
+  app.post('/api/e2ee/handshake', (req, res) => {
+    const clientPubKeySpkiB64 =
+      typeof req.body?.clientPubKey === 'string' ? req.body.clientPubKey.trim() : '';
+    const clientNonceB64 =
+      typeof req.body?.clientNonce === 'string' ? req.body.clientNonce.trim() : '';
+    const clientType = req.body?.clientType === 'android' ? 'android' : 'web';
+    const certSha256 =
+      typeof req.body?.certSha256 === 'string' ? req.body.certSha256.trim().slice(0, 128) : undefined;
+
+    try {
+      const handshake = performE2eeHandshake({
+        clientPubKeySpkiB64,
+        clientNonceB64,
+        clientType,
+        certSha256,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(handshake);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'E2EE handshake failed',
+      });
+    }
+  });
+
+  // 5c. Encrypted RPC Gateway (all request arguments and responses encrypted AES-256-GCM with SHA-256 integrity)
+  app.post('/api/e2ee/rpc', async (req, res) => {
+    const sessionId =
+      typeof req.headers['x-jk-session'] === 'string' ? req.headers['x-jk-session'].trim() : '';
+    const session = getE2eeSession(sessionId);
+    if (!session) {
+      res.status(401).json({ error: 'E2EE session expired or missing', code: 'SESSION_EXPIRED' });
+      return;
+    }
+
+    const headerSha =
+      typeof req.headers['x-jk-sha256'] === 'string' ? req.headers['x-jk-sha256'].trim() : undefined;
+
+    let rpcReq: { action?: string; params?: Record<string, unknown> };
+    try {
+      rpcReq = decryptE2eeEnvelope<{ action?: string; params?: Record<string, unknown> }>(
+        session,
+        req.body,
+        headerSha
+      );
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid encrypted RPC payload',
+        code: 'DECRYPT_FAILED',
+      });
+      return;
+    }
+
+    const action = typeof rpcReq?.action === 'string' ? rpcReq.action : '';
+    const p = (rpcReq?.params && typeof rpcReq.params === 'object' ? rpcReq.params : {}) as Record<
+      string,
+      unknown
+    >;
+
+    const sendEncrypted = (data: unknown, statusCode = 200) => {
+      const env = encryptE2eeEnvelope(session, data);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-JK-Sha256', env.sha256);
+      res.status(statusCode).json(env);
+    };
+
+    try {
+      switch (action) {
+        case 'sports': {
+          const payload = await getSportsSummaryPayload(Boolean(p.force));
+          sendEncrypted({ ok: true, data: payload });
+          return;
+        }
+        case 'matches': {
+          const sportId = typeof p.sportId === 'string' ? p.sportId : 'tennis';
+          const sports = typeof p.sports === 'string' ? p.sports : '';
+          const payload = await getMatchesPayload(sportId, sports, Boolean(p.force));
+          sendEncrypted({ ok: true, data: payload });
+          return;
+        }
+        case 'match_detail': {
+          const id = typeof p.id === 'string' ? p.id : String(p.id || '');
+          const payload = await getMatchDetailPayload(id);
+          sendEncrypted({ ok: true, data: payload });
+          return;
+        }
+        case 'featured': {
+          const payload = await getFeaturedPayload(Boolean(p.force));
+          sendEncrypted({ ok: true, data: payload });
+          return;
+        }
+        case 'starter_playlist': {
+          sendEncrypted({
+            ok: true,
+            data: { name: '', channels: [], updatedAt: new Date().toISOString() },
+          });
+          return;
+        }
+        case 'import_m3u': {
+          const url = typeof p.url === 'string' ? p.url.trim() : '';
+          const channels = await fetchAndParseM3uUrl(url);
+          sendEncrypted({
+            ok: true,
+            data: { channels, count: channels.length, updatedAt: new Date().toISOString() },
+          });
+          return;
+        }
+        case 'import_xtream': {
+          const serverUrl = typeof p.serverUrl === 'string' ? p.serverUrl : '';
+          const username = typeof p.username === 'string' ? p.username : '';
+          const password = typeof p.password === 'string' ? p.password : '';
+          const result = await fetchXtreamPlaylist({ serverUrl, username, password });
+          sendEncrypted({
+            ok: true,
+            data: { ...result, count: result.channels.length, updatedAt: new Date().toISOString() },
+          });
+          return;
+        }
+        case 'parse_m3u_text': {
+          const content = typeof p.content === 'string' ? p.content : '';
+          const channels = parseM3uText(content, 'local');
+          if (channels.length === 0) {
+            sendEncrypted({ ok: false, error: 'No playable stream links found in M3U content' }, 400);
+            return;
+          }
+          sendEncrypted({
+            ok: true,
+            data: { channels, count: channels.length, updatedAt: new Date().toISOString() },
+          });
+          return;
+        }
+        default: {
+          sendEncrypted({ ok: false, error: 'Unsupported encrypted RPC action' }, 400);
+          return;
+        }
+      }
+    } catch (err) {
+      sendEncrypted(
+        { ok: false, error: err instanceof Error ? err.message : 'Encrypted RPC execution error' },
+        502
+      );
+    }
+  });
+
+  function hexToBase64Url(hex: string): string {
+    return Buffer.from(hex.replace(/[^0-9a-f]/gi, ''), 'hex').toString('base64url');
+  }
+
+  async function resolveStreamWithRedirects(
+    startUrl: URL,
+    customHeaders: Record<string, string>,
+    signal: AbortSignal
+  ): Promise<{ res: Response; finalUrl: URL; headersUsed: Record<string, string> } | null> {
+    let currentUrl = startUrl;
+    const cookieJar = new Map<string, string>();
+    if (customHeaders.Cookie) {
+      for (const pair of customHeaders.Cookie.split(';')) {
+        const eq = pair.indexOf('=');
+        if (eq > 0) cookieJar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+      }
+    }
+
+    for (let hops = 0; hops < 6; hops++) {
+      const isLivelive =
+        currentUrl.hostname.includes('livelive24') ||
+        currentUrl.hostname.includes('sportplustv') ||
+        currentUrl.hostname.includes('onsport365') ||
+        currentUrl.hostname.includes('sportvideodata') ||
+        currentUrl.hostname.includes('xmediaget');
+      const cookieHeader = Array.from(cookieJar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+      const reqHeaders: Record<string, string> = isLivelive
+        ? {
+            'User-Agent': UPSTREAM_HEADERS['User-Agent'],
+            Referer: 'https://livelive24.com/',
+            Origin: 'https://livelive24.com',
+            ...customHeaders,
+            ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+          }
+        : {
+            'User-Agent': 'OTT Navigator/1.6.9.4 (Linux; Android 13)',
+            Accept: '*/*',
+            ...customHeaders,
+            ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+          };
+
+      const attempt = await fetch(currentUrl.toString(), {
+        headers: reqHeaders,
+        redirect: 'manual',
+        signal,
+      });
+
+      const setCookies =
+        typeof attempt.headers.getSetCookie === 'function' ? attempt.headers.getSetCookie() : [];
+      for (const sc of setCookies) {
+        const firstPart = sc.split(';')[0] || '';
+        const eq = firstPart.indexOf('=');
+        if (eq > 0) {
+          cookieJar.set(firstPart.slice(0, eq).trim(), firstPart.slice(eq + 1).trim());
+        }
+      }
+
+      if (attempt.status >= 300 && attempt.status < 400) {
+        const location = attempt.headers.get('location');
+        if (!location) return { res: attempt, finalUrl: currentUrl, headersUsed: reqHeaders };
+        const nextUrl = isVaultSafePublicHttpUrl(new URL(location, currentUrl).toString());
+        if (!nextUrl) return null;
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      return { res: attempt, finalUrl: currentUrl, headersUsed: reqHeaders };
     }
     return null;
   }
 
-  async function fetchNormalizedTvPayload(): Promise<TvChannelsPayload> {
-    interface RawTvChannel {
-      channel_name?: string;
-      name?: string;
-      image?: string;
-      url?: string;
-      country?: string;
-      category?: string;
+  // 6. Opaque AES-256-GCM Stream Proxy (/api/v2/m/:token) — hides all upstream URLs & Xtream creds
+  app.get('/api/v2/m/:token', async (req, res) => {
+    const token = String(req.params.token || '');
+    const unsealed = unsealOpaqueTarget(token);
+    if (!unsealed || unsealed.kind === 'img' || unsealed.kind === 'key') {
+      res.status(400).json({ error: 'Invalid or expired stream token' });
+      return;
     }
 
-    let raw: RawTvChannel[] | null = null;
-    let lastErr: unknown = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const res = await fetchJsonWithTimeout<RawTvChannel[]>(
-          'https://livelive24.com/tv.json',
-          attempt === 0 ? 10000 : 15000
-        );
-        if (Array.isArray(res) && res.length > 0) {
-          raw = res;
-          break;
-        }
-      } catch (err) {
-        lastErr = err;
-        if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 450));
-        }
+    const startUrl = isVaultSafePublicHttpUrl(unsealed.url);
+    if (!startUrl) {
+      res.status(403).json({ error: 'Blocked stream destination' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const customHeaders = unsealed.headers || {};
+      let resolved = await resolveStreamWithRedirects(startUrl, customHeaders, controller.signal);
+      if (resolved && !resolved.res.ok && resolved.res.status >= 500) {
+        // Retry once cleanly for transient IPTV portal hiccups
+        resolved = await resolveStreamWithRedirects(startUrl, customHeaders, controller.signal);
       }
-    }
 
-    if (!raw) {
-      throw lastErr instanceof Error ? lastErr : new Error('Upstream TV JSON unavailable');
-    }
+      if (!resolved) {
+        res.status(403).json({ error: 'Disallowed redirect target' });
+        return;
+      }
 
-    const channels = raw
-      .filter((ch) => ch.url && isSafeHttpUrl(ch.url))
-      .map((ch, idx) => {
-        const name = ch.channel_name || ch.name || `Channel ${idx + 1}`;
-        let playerUrl = ch.url || '';
+      const { res: upstreamRes, finalUrl: currentUrl, headersUsed } = resolved;
+      if (!upstreamRes.ok) {
+        res.status(upstreamRes.status || 502).json({ error: 'Stream unavailable' });
+        return;
+      }
+
+      const contentType = (upstreamRes.headers.get('content-type') || '').toLowerCase();
+      const lowerPath = currentUrl.pathname.toLowerCase();
+      const isPlaylist =
+        lowerPath.endsWith('.m3u8') ||
+        lowerPath.endsWith('.m3u') ||
+        contentType.includes('mpegurl') ||
+        contentType.includes('x-mpegurl');
+      const isDash =
+        unsealed.kind === 'dash' ||
+        lowerPath.endsWith('.mpd') ||
+        contentType.includes('dash+xml');
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      const compatMode = String(req.query.compat || '');
+
+      if (isPlaylist) {
+        const text = await upstreamRes.text();
+        clearTimeout(timer);
+
+        const isHevcMaster = /#EXT-X-STREAM-INF[^\r\n]*CODECS="[^"]*(hvc1|hev1)/i.test(text);
+        if (compatMode === '1' || (compatMode === 'auto' && isHevcMaster)) {
+          try {
+            const rKey = getRelaySessionKey(currentUrl.toString(), headersUsed);
+            relayTokenToKey.set(token, rKey);
+            await ensureHlsRelaySession({
+              key: rKey,
+              upstreamUrl: currentUrl.toString(),
+              headers: headersUsed,
+            });
+            const m3u8 = touchRelayManifest(rKey, token);
+            if (m3u8) {
+              res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+              res.send(m3u8);
+              return;
+            }
+          } catch {
+            // Fall through to standard rewritten playlist if transcode unavailable
+          }
+        }
+
+        const rewritten = rewriteM3u8Content(text, currentUrl, unsealed.headers);
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.send(rewritten);
+        return;
+      }
+
+      if (isDash) {
+        const mpdXml = await upstreamRes.text();
+        clearTimeout(timer);
+        const dirUrl = new URL('./', currentUrl).toString();
+        const dirToken = sealOpaqueTarget(dirUrl, 'dash', undefined, headersUsed);
+        const strippedXml = mpdXml.replace(/<BaseURL[^>]*>[^<]*<\/BaseURL>/gi, '');
+        const injected = strippedXml.replace(
+          /(<MPD\b[^>]*>)/i,
+          `$1<BaseURL>/api/v2/d/${dirToken}/</BaseURL>`
+        );
+        res.setHeader('Content-Type', 'application/dash+xml; charset=utf-8');
+        res.send(injected);
+        return;
+      }
+
+      if (compatMode === '1' && !contentType.includes('text/html')) {
+        clearTimeout(timer);
         try {
-          const parsed = new URL(playerUrl);
-          if (
-            parsed.hostname.endsWith('livelive24.com') &&
-            parsed.pathname.includes('live24tv.html')
-          ) {
-            const id = (parsed.searchParams.get('id') || 'SPT1').replace(/[/\\.?&=]/g, '');
-            playerUrl = `https://wideiptv.top/player/${encodeURIComponent(id || 'SPT1')}`;
+          const rKey = getRelaySessionKey(currentUrl.toString(), headersUsed);
+          relayTokenToKey.set(token, rKey);
+          await ensureHlsRelaySession({
+            key: rKey,
+            upstreamUrl: currentUrl.toString(),
+            headers: headersUsed,
+          });
+          const m3u8 = touchRelayManifest(rKey, token);
+          if (m3u8) {
+            res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+            res.send(m3u8);
+            return;
           }
         } catch {
-          // keep validated URL
+          // fall through to raw stream relay
         }
-
-        const isHls = /\.m3u8(\?|$)/i.test(playerUrl);
-        const isSportsPriority =
-          (ch.category || '').toLowerCase() === 'sports' ||
-          /\b(tennis|cricket|willow|sky|star|ten|ptv|eurosport|bein|espn)\b/i.test(name);
-        return {
-          id: `tv-${idx}`,
-          name,
-          image: ch.image && isSafeHttpUrl(ch.image) ? ch.image : '',
-          country: ch.country || 'International',
-          category: ch.category || 'Sports',
-          isHls,
-          isSportsPriority,
-          playbackUrl:
-            isHls && isAllowedHlsUrl(playerUrl)
-              ? `/api/hls?url=${encodeURIComponent(playerUrl)}`
-              : playerUrl,
-        };
-      })
-      .sort((a, b) => Number(b.isSportsPriority) - Number(a.isSportsPriority))
-      .map(({ isSportsPriority: _omit, ...rest }) => rest);
-
-    const payload: TvChannelsPayload = { channels, updatedAt: new Date().toISOString() };
-    setCached(TV_CACHE_KEY, payload, 5 * 60 * 1000);
-    try {
-      fs.writeFileSync(TV_DISK_CACHE_FILE, JSON.stringify(payload), { mode: 0o600 });
-    } catch {
-      // ignore temp write failure
-    }
-    return payload;
-  }
-
-  async function loadTvPayload(force = false): Promise<TvChannelsPayload> {
-    if (!force) {
-      const cached = getCached<TvChannelsPayload>(TV_CACHE_KEY);
-      if (cached && cached.channels.length > 0) return cached;
-    }
-
-    if (!tvInFlightPromise) {
-      tvInFlightPromise = fetchNormalizedTvPayload().finally(() => {
-        tvInFlightPromise = null;
-      });
-    }
-
-    try {
-      return await tvInFlightPromise;
-    } catch {
-      const stale = getStaleCached<TvChannelsPayload>(TV_CACHE_KEY) || readDiskTvCache();
-      if (stale && stale.channels.length > 0) {
-        setCached(TV_CACHE_KEY, stale, 60 * 1000);
-        return stale;
       }
-      throw new Error('Unable to fetch Live TV channels');
-    }
-  }
 
-  app.get('/api/tv', async (req, res) => {
-    const force = req.query.refresh === '1';
-    try {
-      const payload = await loadTvPayload(force);
-      res.json(payload);
+      clearTimeout(timer);
+      res.setHeader('Content-Type', contentType || 'video/mp2t');
+      if (upstreamRes.body) {
+        const nodeStream = Readable.fromWeb(
+          upstreamRes.body as unknown as import('stream/web').ReadableStream
+        );
+        nodeStream.on('error', () => {
+          if (!res.headersSent) res.status(502).end();
+          else res.end();
+        });
+        nodeStream.pipe(res);
+      } else {
+        const buf = Buffer.from(await upstreamRes.arrayBuffer());
+        res.send(buf);
+      }
     } catch {
-      res.status(502).json({ error: 'Unable to fetch Live TV channels' });
+      clearTimeout(timer);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Encrypted stream proxy error' });
+      }
     }
   });
 
-  // 6. Safe SSRF-guarded HLS manifest & segment proxy
+  // 6b. FFmpeg Live H.264/AAC Compatibility HLS Relay Routes (/api/v2/t/:token/...)
+  app.get('/api/v2/t/:token/index.m3u8', async (req, res) => {
+    const token = String(req.params.token || '');
+    const unsealed = unsealOpaqueTarget(token);
+    if (!unsealed || unsealed.kind === 'img' || unsealed.kind === 'key') {
+      res.status(400).end();
+      return;
+    }
+
+    let rKey = relayTokenToKey.get(token);
+    let m3u8 = rKey ? touchRelayManifest(rKey, token) : null;
+    if (!m3u8) {
+      try {
+        const startUrl = isVaultSafePublicHttpUrl(unsealed.url);
+        if (!startUrl) {
+          res.status(403).end();
+          return;
+        }
+        const headersUsed: Record<string, string> = {
+          'User-Agent': 'OTT Navigator/1.6.9.4 (Linux; Android 13)',
+          Accept: '*/*',
+          ...(unsealed.headers || {}),
+        };
+        rKey = getRelaySessionKey(startUrl.toString(), headersUsed);
+        relayTokenToKey.set(token, rKey);
+        await ensureHlsRelaySession({
+          key: rKey,
+          upstreamUrl: startUrl.toString(),
+          headers: headersUsed,
+        });
+        m3u8 = touchRelayManifest(rKey, token);
+      } catch {
+        res.status(502).end();
+        return;
+      }
+    }
+
+    if (!m3u8) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+    res.send(m3u8);
+  });
+
+  app.get('/api/v2/t/:token/:seg', (req, res) => {
+    const token = String(req.params.token || '');
+    const seg = String(req.params.seg || '');
+    const rKey = relayTokenToKey.get(token);
+    if (!rKey) {
+      res.status(404).end();
+      return;
+    }
+    const segPath = getRelaySegmentPath(rKey, seg);
+    if (!segPath) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'video/mp2t');
+    fs.createReadStream(segPath).pipe(res);
+  });
+
+  // 6c. Opaque MPEG-DASH Segment Proxy (/api/v2/d/:token/*)
+  app.get('/api/v2/d/:token/*', async (req, res) => {
+    const token = String(req.params.token || '');
+    const relPath = String((req.params as Record<string, string>)[0] || '').replace(/^\/+/, '');
+    const unsealed = unsealOpaqueTarget(token, 'dash');
+    if (!unsealed || !relPath) {
+      res.status(400).end();
+      return;
+    }
+
+    const baseUrl = isVaultSafePublicHttpUrl(unsealed.url);
+    const targetUrl = baseUrl ? isVaultSafePublicHttpUrl(new URL(relPath, baseUrl).toString()) : null;
+    if (!targetUrl) {
+      res.status(403).end();
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const upstreamRes = await fetch(targetUrl.toString(), {
+        headers: {
+          'User-Agent': 'OTT Navigator/1.6.9.4 (Linux; Android 13)',
+          Accept: '*/*',
+          ...(unsealed.headers || {}),
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!upstreamRes.ok) {
+        res.status(upstreamRes.status).end();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', upstreamRes.headers.get('content-type') || 'video/mp4');
+      if (upstreamRes.body) {
+        const nodeStream = Readable.fromWeb(
+          upstreamRes.body as unknown as import('stream/web').ReadableStream
+        );
+        nodeStream.pipe(res);
+      } else {
+        res.send(Buffer.from(await upstreamRes.arrayBuffer()));
+      }
+    } catch {
+      clearTimeout(timer);
+      if (!res.headersSent) res.status(502).end();
+    }
+  });
+
+  // 6d. Opaque ClearKey DRM License Vault Proxy (/api/v2/k/:token)
+  app.all('/api/v2/k/:token', async (req, res) => {
+    const token = String(req.params.token || '');
+    const unsealed = unsealOpaqueTarget(token, 'key');
+    const rawKey = unsealed?.drm?.licenseKey || unsealed?.url || '';
+    if (!unsealed || !rawKey) {
+      res.status(400).json({ error: 'Invalid license token' });
+      return;
+    }
+
+    try {
+      // Case 1: Inline "kidHex:keyHex" pair
+      const pairMatch = /^([0-9a-fA-F]{32}):([0-9a-fA-F]{32})$/.exec(rawKey.trim());
+      if (pairMatch) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          keys: [{ kty: 'oct', kid: hexToBase64Url(pairMatch[1]), k: hexToBase64Url(pairMatch[2]) }],
+          type: 'temporary',
+        });
+        return;
+      }
+
+      // Case 2: Raw JSON ClearKey JWK object
+      if (rawKey.trim().startsWith('{')) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Type', 'application/json');
+        res.send(rawKey);
+        return;
+      }
+
+      // Case 3: Remote ClearKey license endpoint URL
+      const safeLicUrl = isVaultSafePublicHttpUrl(rawKey);
+      if (!safeLicUrl) {
+        res.status(403).end();
+        return;
+      }
+
+      // Fast-path: check if ClearKey URL embeds hex keyid & key params directly
+      const qKeyId = safeLicUrl.searchParams.get('keyid');
+      const qKey = safeLicUrl.searchParams.get('key');
+      const licRes = await fetch(safeLicUrl.toString(), {
+        headers: {
+          'User-Agent': 'OTT Navigator/1.6.9.4 (Linux; Android 13)',
+          Accept: 'application/json,*/*',
+          ...(unsealed.headers || {}),
+        },
+      });
+      if (licRes.ok) {
+        const text = await licRes.text();
+        try {
+          const parsed = JSON.parse(text) as { keys?: unknown };
+          if (parsed && Array.isArray(parsed.keys)) {
+            res.setHeader('Cache-Control', 'no-store');
+            res.json(parsed);
+            return;
+          }
+        } catch {
+          // non-JSON response, check query fallback below
+        }
+      }
+      if (
+        qKeyId &&
+        qKey &&
+        /^[0-9a-fA-F]{32}$/.test(qKeyId) &&
+        /^[0-9a-fA-F]{32}$/.test(qKey)
+      ) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          keys: [{ kty: 'oct', kid: hexToBase64Url(qKeyId), k: hexToBase64Url(qKey) }],
+          type: 'temporary',
+        });
+        return;
+      }
+      res.status(502).json({ error: 'License unavailable' });
+    } catch {
+      res.status(502).json({ error: 'License vault error' });
+    }
+  });
+
+  // 7. Opaque Image Badge Proxy (/api/v2/i/:token) — hides upstream badge CDNs
+  app.get('/api/v2/i/:token', async (req, res) => {
+    const token = String(req.params.token || '');
+    const unsealed = unsealOpaqueTarget(token, 'img');
+    if (!unsealed) {
+      res.status(400).end();
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const upstreamRes = await fetch(unsealed.url, {
+        headers: { 'User-Agent': UPSTREAM_HEADERS['User-Agent'] },
+        signal: controller.signal,
+      });
+      if (!upstreamRes.ok) {
+        res.status(upstreamRes.status).end();
+        return;
+      }
+      const ctype = upstreamRes.headers.get('content-type') || 'image/png';
+      if (!ctype.startsWith('image/')) {
+        res.status(415).end();
+        return;
+      }
+      const buf = Buffer.from(await upstreamRes.arrayBuffer());
+      res.setHeader('Content-Type', ctype);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buf);
+    } catch {
+      res.status(502).end();
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // 8. Legacy SSRF-guarded HLS manifest & segment proxy (kept for compatibility, rewrites to opaque /api/v2/m)
   app.get('/api/hls', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
     let currentUrl = isAllowedHlsUrl(rawUrl);
@@ -1954,9 +2502,6 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`JK Sport TV server running on http://0.0.0.0:${PORT}`);
-    setTimeout(() => {
-      void loadTvPayload(false).catch(() => {});
-    }, 1500);
   });
 }
 

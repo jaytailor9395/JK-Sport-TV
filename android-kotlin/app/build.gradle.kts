@@ -52,11 +52,6 @@ android {
         versionName = computedVersionName
 
         buildConfigField("String", "EXPECTED_CERT_SHA256", "\"$expectedCertSha256\"")
-        buildConfigField(
-            "String",
-            "AI_STUDIO_API_BASE",
-            "\"https://ais-pre-vaypg2xzoarygxs3ttq5fo-895537068250.asia-east1.run.app\""
-        )
 
         vectorDrawables {
             useSupportLibrary = true
@@ -123,6 +118,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     implementation(platform("androidx.compose:compose-bom:2024.11.00"))
@@ -138,5 +135,6 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.5.0")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.0")
+    implementation("androidx.media3:media3-dash:1.5.0")
     implementation("androidx.media3:media3-ui:1.5.0")
 }

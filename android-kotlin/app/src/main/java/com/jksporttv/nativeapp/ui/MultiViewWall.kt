@@ -163,7 +163,6 @@ private fun MultiViewTile(
                         val exoPlayer = remember(activeUrl) {
                             val httpFactory = DefaultHttpDataSource.Factory()
                                 .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
-                                .setDefaultRequestProperties(mapOf("Referer" to "https://livelive24.com/"))
                                 .setAllowCrossProtocolRedirects(true)
                             val renderersFactory = DefaultRenderersFactory(context)
                                 .setEnableDecoderFallback(true)

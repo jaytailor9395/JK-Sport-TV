@@ -1,3 +1,4 @@
+import * as dashjs from 'dashjs';
 import Hls from 'hls.js';
 import {
   Activity,
@@ -55,6 +56,15 @@ interface StreamPlayerModalProps {
   onClose: () => void;
 }
 
+function appendVaultCompatParam(rawUrl: string, mode: 'auto' | '1'): string {
+  if (!rawUrl.includes('/api/v2/m/')) return rawUrl;
+  const sep = rawUrl.includes('?') ? '&' : '?';
+  if (rawUrl.includes('compat=')) {
+    return rawUrl.replace(/compat=[^&]+/, `compat=${mode}`);
+  }
+  return `${rawUrl}${sep}compat=${mode}`;
+}
+
 export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
   session,
   minimized,
@@ -78,6 +88,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
   const [showHud, setShowHud] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [compatForced, setCompatForced] = useState(false);
 
   // Gesture controls state (brightness, volume, gesture HUD toast)
   const [brightness, setBrightness] = useState(1);
@@ -87,6 +98,33 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const dashRef = useRef<dashjs.MediaPlayerClass | null>(null);
+
+  // Refs prevent volume/settings updates from destroying & restarting active streams
+  const volumeRef = useRef(volume);
+  const serversRef = useRef(servers);
+  const activeServerIdxRef = useRef(activeServerIdx);
+  const autoFailoverRef = useRef(settings.autoFailover);
+
+  useEffect(() => {
+    volumeRef.current = volume;
+    if (videoRef.current) {
+      videoRef.current.volume = volume;
+    }
+  }, [volume]);
+
+  useEffect(() => {
+    serversRef.current = servers;
+  }, [servers]);
+
+  useEffect(() => {
+    activeServerIdxRef.current = activeServerIdx;
+  }, [activeServerIdx]);
+
+  useEffect(() => {
+    autoFailoverRef.current = settings.autoFailover;
+  }, [settings.autoFailover]);
+
   const gestureRef = useRef<{
     side: 'left' | 'right';
     startY: number;
@@ -131,6 +169,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
       setServers([]);
       setStreamError(null);
       setShowTracker(false);
+      setCompatForced(false);
       clearMediaSession();
       return;
     }
@@ -141,6 +180,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
     setStreamReady(false);
     setShowTracker(false);
     setShowHud(true);
+    setCompatForced(false);
 
     if (session.mode === 'match' && session.matchId) {
       let cancelled = false;
@@ -191,6 +231,10 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
   }, [session, reloadKey]);
 
   const activeServer = servers[activeServerIdx] || null;
+  const isPlaylistMode = session?.mode === 'playlist';
+  const useBuiltInTvPlayer = Boolean(
+    activeServer && (activeServer.isHls || activeServer.isDash || isPlaylistMode)
+  );
 
   // Bind MediaSession lock-screen controls
   useEffect(() => {
@@ -214,91 +258,323 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
     return () => clearMediaSession();
   }, [session, settings.mediaSessionEnabled, onClose]);
 
+  const activeServerId = activeServer?.id || '';
+  const activeServerUrl = activeServer?.playbackUrl || '';
+  const activeServerIsHls = Boolean(activeServer?.isHls);
+  const activeServerIsDash = Boolean(activeServer?.isDash);
+  const activeServerLicenseUrl = activeServer?.licenseUrl || '';
+  const activeServerLabel = activeServer?.label || 'TV Stream';
+
+  // Reset compat flag when switching server or retrying
+  useEffect(() => {
+    setCompatForced(false);
+  }, [activeServerId, activeServerUrl, reloadKey]);
+
+  // Unified Built-In Video Player Engine (HLS + HEVC FFmpeg Relay + MPEG-DASH ClearKey + Direct MP4/TS)
   useEffect(() => {
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
+    if (dashRef.current) {
+      try {
+        dashRef.current.reset();
+      } catch {
+        // ignore reset errors
+      }
+      dashRef.current = null;
+    }
 
     const videoEl = videoRef.current;
-    if (!activeServer || !activeServer.isHls || !videoEl || !isSafeHttpUrl(activeServer.playbackUrl)) {
+    if (
+      !activeServerUrl ||
+      !videoEl ||
+      !isSafeHttpUrl(activeServerUrl) ||
+      (!activeServerIsHls && !activeServerIsDash && !isPlaylistMode)
+    ) {
       return;
     }
 
+    let cancelled = false;
     setStreamError(null);
     setStreamReady(false);
-    videoEl.volume = volume;
+    videoEl.volume = volumeRef.current;
 
-    const url = resolvePlaybackUrl(activeServer.playbackUrl);
+    const handleFatalOrFailover = (fallbackMessage: string) => {
+      if (cancelled) return;
+      const curServers = serversRef.current;
+      const curIdx = activeServerIdxRef.current;
+      if (autoFailoverRef.current && curIdx + 1 < curServers.length) {
+        const nextIdx = curIdx + 1;
+        setFailoverBanner(
+          `Feed dropped · Switched to ${curServers[nextIdx]?.label || `Server ${nextIdx + 1}`}`
+        );
+        setActiveServerIdx(nextIdx);
+      } else {
+        setStreamError(
+          curServers.length > 1
+            ? `Stream failed on ${activeServerLabel}. Switch to another server below.`
+            : fallbackMessage
+        );
+      }
+    };
 
-    if (Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: !settings.dataSaver,
-        backBufferLength: settings.dataSaver ? 8 : 30,
-        maxBufferLength: settings.dataSaver ? 10 : 30,
-        startLevel: settings.dataSaver ? 0 : -1,
-        capLevelToPlayerSize: settings.dataSaver,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(url);
-      hls.attachMedia(videoEl);
+    const startHlsPlayback = (targetUrl: string) => {
+      if (cancelled) return;
+      if (Hls.isSupported()) {
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          backBufferLength: settings.dataSaver ? 10 : 30,
+          maxBufferLength: settings.dataSaver ? 14 : 36,
+          maxMaxBufferLength: 60,
+          startLevel: settings.dataSaver ? 0 : -1,
+          capLevelToPlayerSize: settings.dataSaver,
+          manifestLoadingTimeOut: 22000,
+          manifestLoadingMaxRetry: 4,
+          manifestLoadingRetryDelay: 1200,
+          levelLoadingTimeOut: 22000,
+          levelLoadingMaxRetry: 4,
+          levelLoadingRetryDelay: 1200,
+          fragLoadingTimeOut: 22000,
+          fragLoadingMaxRetry: 5,
+          fragLoadingRetryDelay: 1000,
+        });
+        hlsRef.current = hls;
 
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (settings.dataSaver && hls.levels.length > 0) {
-          hls.currentLevel = 0;
-        }
-        setStreamReady(true);
-        videoEl.play().catch(() => {});
-      });
+        let networkRecoveries = 0;
+        let mediaRecoveries = 0;
 
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          if (settings.autoFailover && activeServerIdx + 1 < servers.length) {
-            const nextIdx = activeServerIdx + 1;
-            setFailoverBanner(
-              `Server ${activeServerIdx + 1} dropped · Auto-switched to ${servers[nextIdx]?.label || `Server ${nextIdx + 1}`}`
-            );
-            setActiveServerIdx(nextIdx);
-          } else {
-            setStreamError(
-              servers.length > 1
-                ? `Stream failed on ${activeServer.label}. Switch to another server below.`
-                : 'Stream playback failed. Please retry in a moment.'
-            );
+        hls.loadSource(targetUrl);
+        hls.attachMedia(videoEl);
+
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (cancelled) return;
+          if (settings.dataSaver && hls.levels.length > 0) {
+            hls.currentLevel = 0;
           }
-        }
-      });
+          setStreamReady(true);
+          videoEl.play().catch(() => {});
+        });
 
-      return () => {
-        hls.destroy();
+        hls.on(Hls.Events.FRAG_BUFFERED, () => {
+          if (!cancelled) setStreamReady(true);
+        });
+
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (cancelled || !data.fatal) return;
+
+          const detailStr = String(data.details || '').toLowerCase();
+          const codecOrParseFail =
+            detailStr.includes('codec') ||
+            detailStr.includes('manifestparsing') ||
+            detailStr.includes('bufferaddcodec') ||
+            detailStr.includes('bufferincompatible') ||
+            detailStr.includes('remuxalloc');
+
+          // If HEVC/unsupported codec or raw TS hits, seamlessly switch to server H.264/AAC relay
+          if (
+            (codecOrParseFail || networkRecoveries >= 2 || mediaRecoveries >= 2) &&
+            !compatForced &&
+            activeServerUrl.includes('/api/v2/m/')
+          ) {
+            setCompatForced(true);
+            return;
+          }
+
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 3) {
+            networkRecoveries += 1;
+            hls.startLoad();
+            return;
+          }
+
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+            mediaRecoveries += 1;
+            hls.recoverMediaError();
+            return;
+          }
+
+          if (!compatForced && activeServerUrl.includes('/api/v2/m/')) {
+            setCompatForced(true);
+            return;
+          }
+
+          handleFatalOrFailover('Stream playback failed. Tap Retry Stream to reconnect.');
+        });
+        return;
+      }
+
+      if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+        videoEl.src = targetUrl;
+        const onLoaded = () => {
+          if (cancelled) return;
+          setStreamReady(true);
+          videoEl.play().catch(() => {});
+        };
+        const onErr = () => {
+          if (cancelled) return;
+          if (!compatForced && activeServerUrl.includes('/api/v2/m/')) {
+            setCompatForced(true);
+          } else {
+            handleFatalOrFailover('Unable to load HLS stream on this device.');
+          }
+        };
+        videoEl.addEventListener('loadedmetadata', onLoaded);
+        videoEl.addEventListener('error', onErr);
+        return;
+      }
+
+      setStreamError('HLS playback is not supported in this browser.');
+    };
+
+    const startDashPlayback = (mpdUrl: string, licenseUrl?: string) => {
+      if (cancelled) return;
+      try {
+        const player = dashjs.MediaPlayer().create();
+        dashRef.current = player;
+
+        player.updateSettings({
+          streaming: {
+            buffer: {
+              fastSwitchEnabled: true,
+            },
+            retryAttempts: {
+              MPD: 3,
+              MediaSegment: 4,
+              InitializationSegment: 3,
+            },
+          },
+        });
+
+        if (licenseUrl && isSafeHttpUrl(licenseUrl)) {
+          player.setProtectionData({
+            'org.w3.clearkey': {
+              serverURL: resolvePlaybackUrl(licenseUrl),
+            },
+          });
+        }
+
+        player.on(dashjs.MediaPlayer.events.CAN_PLAY, () => {
+          if (!cancelled) setStreamReady(true);
+        });
+        player.on(dashjs.MediaPlayer.events.STREAM_INITIALIZED, () => {
+          if (!cancelled) {
+            setStreamReady(true);
+            videoEl.play().catch(() => {});
+          }
+        });
+        player.on(dashjs.MediaPlayer.events.ERROR, (ev) => {
+          if (cancelled) return;
+          const errObj = ev as { error?: { message?: string; code?: number } };
+          const msg = (errObj?.error?.message || '').toLowerCase();
+          if (msg.includes('keysystem') || msg.includes('drm') || msg.includes('widevine')) {
+            handleFatalOrFailover(
+              'This channel requires Widevine DRM hardware protection not supported in web preview.'
+            );
+          } else {
+            handleFatalOrFailover('DASH stream playback failed. Please retry.');
+          }
+        });
+
+        player.initialize(videoEl, mpdUrl, true);
+      } catch {
+        handleFatalOrFailover('Unable to initialize DASH TV player.');
+      }
+    };
+
+    const launch = async () => {
+      const baseUrl = resolvePlaybackUrl(activeServerUrl);
+      const compatMode: 'auto' | '1' = compatForced ? '1' : 'auto';
+
+      if (activeServerIsDash && !compatForced) {
+        startDashPlayback(baseUrl, activeServerLicenseUrl);
+        return;
+      }
+
+      // Extensionless / PHP / dynamic playlist URLs: probe content-type header once cleanly
+      if (isPlaylistMode && !activeServerIsHls && !activeServerIsDash && !compatForced) {
+        const probeCtrl = new AbortController();
+        const probeTimer = window.setTimeout(() => probeCtrl.abort(), 9000);
+        try {
+          const probeRes = await fetch(appendVaultCompatParam(baseUrl, 'auto'), {
+            method: 'GET',
+            signal: probeCtrl.signal,
+            cache: 'no-store',
+          });
+          const ct = (probeRes.headers.get('content-type') || '').toLowerCase();
+          probeCtrl.abort();
+
+          if (cancelled) return;
+
+          if (ct.includes('dash+xml') || ct.includes('application/xml')) {
+            startDashPlayback(baseUrl, activeServerLicenseUrl);
+            return;
+          }
+          if (ct.includes('video/mp4') || ct.includes('video/webm')) {
+            videoEl.src = baseUrl;
+            const onCanPlay = () => {
+              if (!cancelled) {
+                setStreamReady(true);
+                videoEl.play().catch(() => {});
+              }
+            };
+            const onErr = () => {
+              if (!cancelled && !compatForced) setCompatForced(true);
+            };
+            videoEl.addEventListener('canplay', onCanPlay, { once: true });
+            videoEl.addEventListener('error', onErr, { once: true });
+            return;
+          }
+          if (ct.includes('mpegurl') || ct.includes('x-mpegurl')) {
+            startHlsPlayback(appendVaultCompatParam(baseUrl, 'auto'));
+            return;
+          }
+          // Raw TS or octet-stream -> run through built-in H.264/AAC relay
+          startHlsPlayback(appendVaultCompatParam(baseUrl, '1'));
+          return;
+        } catch {
+          if (cancelled) return;
+          startHlsPlayback(appendVaultCompatParam(baseUrl, 'auto'));
+          return;
+        } finally {
+          window.clearTimeout(probeTimer);
+        }
+      }
+
+      const hlsUrl = isPlaylistMode
+        ? appendVaultCompatParam(baseUrl, compatMode)
+        : baseUrl;
+      startHlsPlayback(hlsUrl);
+    };
+
+    void launch();
+
+    return () => {
+      cancelled = true;
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
         hlsRef.current = null;
-      };
-    }
-
-    if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-      videoEl.src = url;
-      const onLoaded = () => {
-        setStreamReady(true);
-        videoEl.play().catch(() => {});
-      };
-      const onErr = () => {
-        if (settings.autoFailover && activeServerIdx + 1 < servers.length) {
-          setActiveServerIdx((i) => i + 1);
-        } else {
-          setStreamError('Unable to load HLS stream on this device.');
+      }
+      if (dashRef.current) {
+        try {
+          dashRef.current.reset();
+        } catch {
+          // ignore
         }
-      };
-      videoEl.addEventListener('loadedmetadata', onLoaded);
-      videoEl.addEventListener('error', onErr);
-      return () => {
-        videoEl.removeEventListener('loadedmetadata', onLoaded);
-        videoEl.removeEventListener('error', onErr);
-      };
-    }
-
-    setStreamError('HLS playback is not supported in this browser.');
-  }, [activeServer, reloadKey, servers, activeServerIdx, settings.autoFailover, settings.dataSaver, volume]);
+        dashRef.current = null;
+      }
+    };
+  }, [
+    activeServerUrl,
+    activeServerIsHls,
+    activeServerIsDash,
+    activeServerLicenseUrl,
+    activeServerLabel,
+    isPlaylistMode,
+    reloadKey,
+    compatForced,
+    settings.dataSaver,
+  ]);
 
   const displayHomeName = detail?.homeName || session?.initialMatch?.homeName || '';
   const displayAwayName = detail?.awayName || session?.initialMatch?.awayName || '';
@@ -315,7 +591,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
   const sportLabel = session?.initialMatch?.sportLabel || 'Live';
   const isTennis = sportId === 'tennis' || sportId === 'table_tennis';
   const isCricket = sportId === 'cricket';
-  const hasMatchHud = Boolean(displayHomeName && displayAwayName && session?.mode !== 'tv');
+  const hasMatchHud = Boolean(displayHomeName && displayAwayName && session?.mode !== 'playlist');
 
   const homeCricket = isCricket ? splitCricketScore(displayHomeScore) : null;
   const awayCricket = isCricket ? splitCricketScore(displayAwayScore) : null;
@@ -379,9 +655,9 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
     else if (result === 'failed') onNotify('Unable to share on this browser');
   };
 
-  // Gesture controls handlers on video stage (for HLS video)
+  // Gesture controls handlers on video stage
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!settings.gestureControls || minimized || !activeServer?.isHls) return;
+    if (!settings.gestureControls || minimized || !useBuiltInTvPlayer) return;
     if ((e.target as HTMLElement).closest('button, a')) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = e.clientX - rect.left;
@@ -445,7 +721,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
   );
   const canNativePip =
     settings.pipEnabled &&
-    Boolean(activeServer?.isHls) &&
+    useBuiltInTvPlayer &&
     typeof document !== 'undefined' &&
     Boolean(document.pictureInPictureEnabled);
 
@@ -498,7 +774,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                   <Share2 className="w-4 h-4" />
                 </button>
 
-                {activeServer?.isHls && (
+                {useBuiltInTvPlayer && (
                   <button
                     type="button"
                     onClick={onToggleAudioOnly}
@@ -585,7 +861,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                 {!minimized && <span className="text-sm font-medium">Connecting stream servers...</span>}
               </div>
             ) : activeServer && !streamError ? (
-              activeServer.isHls ? (
+              useBuiltInTvPlayer ? (
                 <>
                   <video
                     ref={videoRef}
@@ -602,7 +878,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                       <div>
                         <div className="font-display text-xl font-bold">Audio-Only Commentary Mode</div>
                         <div className="text-xs text-slate-300 mt-1">
-                          Saving mobile data · Live match audio active
+                          Saving mobile data · Live audio active
                         </div>
                       </div>
                       <button
@@ -615,8 +891,13 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                     </div>
                   )}
                   {!streamReady && !settings.audioOnly && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50">
-                      <RefreshCw className={`${minimized ? 'w-4 h-4' : 'w-7 h-7'} animate-spin text-emerald-400`} />
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55">
+                      <RefreshCw className={`${minimized ? 'w-4 h-4' : 'w-7 h-7'} animate-spin text-cyan-400`} />
+                      {!minimized && compatForced && (
+                        <span className="text-[11px] font-medium text-cyan-200">
+                          Optimizing stream compatibility...
+                        </span>
+                      )}
                     </div>
                   )}
                 </>
@@ -704,7 +985,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
 
           {!minimized && (
             <div className="p-4 flex flex-col gap-4">
-              {settings.gestureControls && activeServer?.isHls && (
+              {settings.gestureControls && useBuiltInTvPlayer && (
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
                   <span>Gestures: Swipe left for brightness · Swipe right for volume · Double-tap fullscreen</span>
                   {settings.dataSaver && (
@@ -719,7 +1000,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
                     <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
-                      Streams
+                      {isPlaylistMode ? 'Player' : 'Streams'}
                     </span>
                     {servers.map((srv, idx) => (
                       <button
@@ -757,7 +1038,8 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                       </button>
                     )}
 
-                    {activeServer && !activeServer.isHls && isSafeHttpUrl(activeServer.playbackUrl) && (
+                    {/* Only offer external player link for non-playlist web match embeds if needed; playlists always play strictly in-app */}
+                    {!isPlaylistMode && activeServer && !activeServer.isHls && isSafeHttpUrl(activeServer.playbackUrl) && (
                       <a
                         href={activeServer.playbackUrl}
                         target="_blank"
@@ -911,10 +1193,10 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
                 </div>
               )}
 
-              {session.mode === 'tv' && (
+              {session.mode === 'playlist' && (
                 <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <Tv className="w-4 h-4 shrink-0" />
-                  <span>Direct broadcast stream routed without popup scripts or ad overlays.</span>
+                  <Tv className="w-4 h-4 shrink-0 text-cyan-400" />
+                  <span>Playing inside JK Sport TV encrypted player · E2EE token vault active.</span>
                 </div>
               )}
             </div>

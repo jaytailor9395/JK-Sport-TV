@@ -179,6 +179,8 @@ fun PlayerScreen(
     }
 
     val activeServer = servers.getOrNull(activeServerIdx)
+    val isPlaylistSession = !session.isMatch
+    val useBuiltInExoPlayer = activeServer != null && (activeServer.isHls || activeServer.isDash || isPlaylistSession)
     val config = LocalConfiguration.current
     val portraitStageHeightDp = (config.screenWidthDp * 9f / 16f)
         .coerceAtMost(config.screenHeightDp * 0.48f)
@@ -231,12 +233,14 @@ fun PlayerScreen(
                 }) {
                     Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
                 }
-                IconButton(onClick = onToggleScoreHud) {
-                    Icon(
-                        imageVector = if (settings.showScoreHud) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                        contentDescription = "Score HUD",
-                        tint = if (settings.showScoreHud) EmeraldAccent else Color(0xFF94A3B8)
-                    )
+                if (session.isMatch) {
+                    IconButton(onClick = onToggleScoreHud) {
+                        Icon(
+                            imageVector = if (settings.showScoreHud) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = "Score HUD",
+                            tint = if (settings.showScoreHud) EmeraldAccent else Color(0xFF94A3B8)
+                        )
+                    }
                 }
                 IconButton(onClick = onToggleAudioOnly) {
                     Icon(
@@ -274,7 +278,7 @@ fun PlayerScreen(
                 )
                 .background(Color.Black)
                 .then(
-                    if (!inPipMode && settings.gestureControls && activeServer?.isHls == true) {
+                    if (!inPipMode && settings.gestureControls && useBuiltInExoPlayer) {
                         Modifier
                             .pointerInput(isLandscapeFullscreen) {
                                 detectTapGestures(
@@ -357,9 +361,11 @@ fun PlayerScreen(
                     }
                 }
 
-                activeServer.isHls -> {
+                useBuiltInExoPlayer && activeServer != null -> {
                     NativeExoHlsPlayer(
                         url = activeServer.playbackUrl,
+                        isDash = activeServer.isDash,
+                        licenseUrl = activeServer.licenseUrl,
                         reloadKey = reloadNonce,
                         dataSaver = settings.dataSaver,
                         audioOnly = settings.audioOnly,
@@ -380,7 +386,7 @@ fun PlayerScreen(
                 }
             }
 
-            if (settings.audioOnly && activeServer?.isHls == true) {
+            if (settings.audioOnly && useBuiltInExoPlayer) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -452,7 +458,7 @@ fun PlayerScreen(
                 }
             }
 
-            // Floating Landscape Exit + External Player Quick Pill
+            // Floating Landscape Exit + External Player Quick Pill (only for non-playlist web feeds)
             if (!inPipMode && isLandscapeFullscreen) {
                 Row(
                     modifier = Modifier
@@ -465,7 +471,7 @@ fun PlayerScreen(
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (activeServer != null) {
+                    if (session.isMatch && activeServer != null) {
                         Surface(
                             color = Color(0xCC0B1018),
                             shape = RoundedCornerShape(10.dp),
@@ -570,7 +576,7 @@ fun PlayerScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (settings.gestureControls && activeServer?.isHls == true) {
+                if (settings.gestureControls && useBuiltInExoPlayer) {
                     Text(
                         text = "Swipe Left: Brightness  •  Swipe Right: Volume  •  Double-Tap: Mute / Fullscreen",
                         color = Color(0xFF64748B),
@@ -578,7 +584,7 @@ fun PlayerScreen(
                     )
                 }
 
-                // Server Selector + External Player (VLC / MX)
+                // Server Selector
                 if (servers.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -586,7 +592,7 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Stream Servers (${servers.size})",
+                            text = if (isPlaylistSession) "JK TV Built-in Player" else "Stream Servers (${servers.size})",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
@@ -606,7 +612,7 @@ fun PlayerScreen(
                                     Text("Reload", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            if (activeServer != null) {
+                            if (session.isMatch && activeServer != null) {
                                 Surface(
                                     color = ObsidianSurfaceAlt,
                                     shape = RoundedCornerShape(8.dp),
@@ -658,8 +664,8 @@ fun PlayerScreen(
                     }
                 }
 
-                // Live Quality Selector for HLS ExoPlayer
-                if (activeServer?.isHls == true) {
+                // Live Quality Selector for ExoPlayer
+                if (useBuiltInExoPlayer) {
                     Text(
                         text = "Video Quality",
                         color = Color.White,
@@ -801,6 +807,8 @@ private fun ScoreRow(team: String, score: String, serving: Boolean) {
 @Composable
 private fun NativeExoHlsPlayer(
     url: String,
+    isDash: Boolean = false,
+    licenseUrl: String = "",
     reloadKey: Int,
     dataSaver: Boolean,
     audioOnly: Boolean,
@@ -811,17 +819,18 @@ private fun NativeExoHlsPlayer(
     val context = LocalContext.current
     val trackSelector = remember(url, reloadKey) { DefaultTrackSelector(context) }
 
-    val exoPlayer = remember(url, reloadKey) {
+    val exoPlayer = remember(url, isDash, licenseUrl, reloadKey) {
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
-            .setDefaultRequestProperties(mapOf("Referer" to "https://livelive24.com/"))
+            .setUserAgent("OTT Navigator/1.6.9.4 (Linux; Android 13)")
+            .setConnectTimeoutMs(18_000)
+            .setReadTimeoutMs(22_000)
             .setAllowCrossProtocolRedirects(true)
 
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(6_000, 20_000, 1_200, 2_500)
+            .setBufferDurationsMs(8_000, 28_000, 1_500, 3_000)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -829,6 +838,18 @@ private fun NativeExoHlsPlayer(
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+
+        val itemBuilder = MediaItem.Builder().setUri(url)
+        if (isDash) {
+            itemBuilder.setMimeType("application/dash+xml")
+            if (licenseUrl.isNotBlank() && SecurityGuard.isSafeStreamUrl(licenseUrl)) {
+                itemBuilder.setDrmConfiguration(
+                    MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID)
+                        .setLicenseUri(licenseUrl)
+                        .build()
+                )
+            }
+        }
 
         ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(trackSelector)
@@ -838,7 +859,7 @@ private fun NativeExoHlsPlayer(
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
             .apply {
-                setMediaItem(MediaItem.fromUri(url))
+                setMediaItem(itemBuilder.build())
                 playWhenReady = true
                 prepare()
             }
@@ -862,9 +883,16 @@ private fun NativeExoHlsPlayer(
     }
 
     DisposableEffect(exoPlayer) {
+        var retryCount = 0
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                onError()
+                if (retryCount < 2) {
+                    retryCount++
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = true
+                } else {
+                    onError()
+                }
             }
         }
         exoPlayer.addListener(listener)

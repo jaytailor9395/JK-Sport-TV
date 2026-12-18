@@ -11,13 +11,13 @@ import android.os.Bundle
 import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,13 +45,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.jksporttv.nativeapp.notifications.NativeActions
+import com.jksporttv.nativeapp.security.BiometricLockHelper
 import com.jksporttv.nativeapp.security.SecurityGuard
 import com.jksporttv.nativeapp.ui.CrimsonLive
 import com.jksporttv.nativeapp.ui.JKSportAppRoot
 import com.jksporttv.nativeapp.ui.MainViewModel
 import com.jksporttv.nativeapp.ui.ObsidianBg
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
     private var inPipMode by mutableStateOf(false)
@@ -154,6 +155,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(settings.screenShieldEnabled) {
+                if (settings.screenShieldEnabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
             BackHandler(enabled = session != null) {
                 if (isLandscapeFullscreen) {
                     applyLandscapeFullscreen(false)
@@ -168,8 +177,30 @@ class MainActivity : ComponentActivity() {
                 isLandscapeFullscreen = isLandscapeFullscreen,
                 onToggleLandscape = { next -> applyLandscapeFullscreen(next) },
                 onEnterPip = { triggerPipMode() },
-                onRequestNotificationPermission = { requestNotifPermission() }
+                onRequestNotificationPermission = { requestNotifPermission() },
+                onTriggerBiometric = { onSuccess, onError ->
+                    BiometricLockHelper.authenticate(
+                        activity = this@MainActivity,
+                        onSuccess = onSuccess,
+                        onError = onError
+                    )
+                },
+                canUseBiometrics = remember { BiometricLockHelper.canUseBiometrics(this@MainActivity) }
             )
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!inPipMode) {
+            viewModel.onAppReturnedFromBackground()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!inPipMode) {
+            viewModel.onAppMovedToBackground()
         }
     }
 

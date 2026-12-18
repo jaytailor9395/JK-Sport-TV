@@ -1,7 +1,7 @@
 import type { MatchItem } from '../types';
 
 export function isSafeHttpUrl(raw: string): boolean {
-  if (raw.startsWith('/api/hls?')) return true;
+  if (raw.startsWith('/api/') && !raw.startsWith('//')) return true;
   try {
     const parsed = new URL(raw);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';

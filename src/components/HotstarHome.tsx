@@ -8,14 +8,14 @@ import {
   ChevronUp,
   Flame,
   LayoutGrid,
+  ListVideo,
   Play,
   Radio,
   Sparkles,
-  Tv,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { FeaturedEvent, MatchItem, ScheduleFilter, SportSummary, TvChannel } from '../types';
+import type { FeaturedEvent, MatchItem, OttChannel, ScheduleFilter, SportSummary } from '../types';
 import { matchesFavoriteQuery } from '../utils/sportHelpers';
 import { SportIcon } from './SportIcon';
 import { TeamBadge } from './TeamBadge';
@@ -32,7 +32,7 @@ interface HotstarHomeProps {
   liveMatchesList: MatchItem[];
   suggestedMatches: Array<{ match: MatchItem; reason: string }>;
   featuredEvents: FeaturedEvent[];
-  tvChannels: TvChannel[];
+  playlistChannels: OttChannel[];
   savedIds: Set<string>;
   reminderIds: Set<string>;
   favoriteNames: string[];
@@ -41,8 +41,8 @@ interface HotstarHomeProps {
   matchesError: string | null;
   onOpenMatch: (m: MatchItem) => void;
   onOpenFeatured: (ev: FeaturedEvent) => void;
-  onOpenTvChannel: (ch: TvChannel) => void;
-  onGoToTvTab: () => void;
+  onOpenPlaylistChannel: (ch: OttChannel) => void;
+  onGoToPlaylistsTab: () => void;
   onToggleSave: (m: MatchItem) => void;
   onToggleReminder: (m: MatchItem) => void;
   onOpenMultiViewOrganizer: () => void;
@@ -65,7 +65,7 @@ export const HotstarHome: React.FC<HotstarHomeProps> = ({
   liveMatchesList,
   suggestedMatches,
   featuredEvents,
-  tvChannels,
+  playlistChannels,
   savedIds,
   reminderIds,
   favoriteNames,
@@ -74,8 +74,8 @@ export const HotstarHome: React.FC<HotstarHomeProps> = ({
   matchesError,
   onOpenMatch,
   onOpenFeatured,
-  onOpenTvChannel,
-  onGoToTvTab,
+  onOpenPlaylistChannel,
+  onGoToPlaylistsTab,
   onToggleSave,
   onToggleReminder,
   onOpenMultiViewOrganizer,
@@ -128,8 +128,8 @@ export const HotstarHome: React.FC<HotstarHomeProps> = ({
     [filteredMatches]
   );
 
-  // Top Sports TV quick strip (first 12 crisp channels)
-  const topTvRail = useMemo(() => tvChannels.slice(0, 12), [tvChannels]);
+  // Playlist quick strip (first 12 crisp channels from active OTT playlist)
+  const topPlaylistRail = useMemo(() => playlistChannels.slice(0, 12), [playlistChannels]);
 
   const scheduleCycleLabel: Record<ScheduleFilter, string> = {
     all: 'All Dates',
@@ -574,49 +574,38 @@ export const HotstarHome: React.FC<HotstarHomeProps> = ({
         </section>
       )}
 
-      {/* 4. RAIL 2: Top Sports TV Channels (Quick Channel Rail) */}
-      {topTvRail.length > 0 && (
-        <section aria-label="Top Sports TV" className="flex flex-col gap-2.5">
+      {/* 4. RAIL 2: Playlists & Channels Quick Strip */}
+      {topPlaylistRail.length > 0 && (
+        <section aria-label="Playlist Channels" className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-xl font-bold tracking-wide text-slate-950 dark:text-white flex items-center gap-2">
-              <Tv className="w-4 h-4 text-cyan-400" />
-              <span>Top Sports TV</span>
+              <ListVideo className="w-4 h-4 text-cyan-400" />
+              <span>Playlists &amp; Channels</span>
             </h2>
             <button
               type="button"
-              onClick={onGoToTvTab}
+              onClick={onGoToPlaylistsTab}
               className="text-xs font-bold text-sky-600 dark:text-cyan-400 hover:underline cursor-pointer"
             >
-              See All ({tvChannels.length}) →
+              Open OTT Guide ({playlistChannels.length}) →
             </button>
           </div>
 
           <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar py-1">
-            {topTvRail.map((ch) => (
+            {topPlaylistRail.map((ch) => (
               <button
-                key={`tv-rail-${ch.id}`}
+                key={`pl-rail-${ch.id}`}
                 type="button"
-                onClick={() => onOpenTvChannel(ch)}
-                className="shrink-0 w-[132px] apk-card-3d rounded-2xl p-3 flex flex-col items-center text-center gap-2 cursor-pointer hover:border-cyan-400/40 transition-colors"
+                onClick={() => onOpenPlaylistChannel(ch)}
+                className="shrink-0 w-[136px] apk-card-3d rounded-2xl p-3 flex flex-col items-center text-center gap-2 cursor-pointer hover:border-cyan-400/40 transition-colors"
               >
-                <div className="w-14 h-14 rounded-2xl bg-[#060913]/90 border border-white/10 p-2 flex items-center justify-center overflow-hidden">
-                  {ch.image ? (
-                    <img
-                      src={ch.image}
-                      alt={ch.name}
-                      loading="lazy"
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <Tv className="w-6 h-6 text-cyan-400" />
-                  )}
-                </div>
+                <TeamBadge name={ch.name} logoUrl={ch.logo} size="lg" />
                 <div className="w-full min-w-0">
                   <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                     {ch.name}
                   </div>
                   <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {ch.country || 'Sports TV'}
+                    {ch.group || 'Playlist'}
                   </div>
                 </div>
               </button>

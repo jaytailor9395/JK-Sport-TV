@@ -7,12 +7,14 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Fingerprint,
   Flame,
   GitBranch,
   Hand,
   Headphones,
   KeyRound,
   LayoutGrid,
+  Lock,
   LogOut,
   Mic,
   Moon,
@@ -21,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Shield,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
@@ -36,6 +39,7 @@ import { motion } from 'motion/react';
 import React, { useEffect, useRef, useState } from 'react';
 import type {
   AppSettings,
+  LockTimeoutSec,
   MatchItem,
   MatchReminder,
   MultiViewLayout,
@@ -89,6 +93,13 @@ interface SettingsPanelProps {
   onEnableBrowserNotifications: () => void;
   appVersion?: string;
   onOpenPrivacyPolicy?: () => void;
+  hasPinLock: boolean;
+  biometricSupported: boolean;
+  biometricConfigured: boolean;
+  onToggleSecurityLock: () => void;
+  onOpenPinSetup: () => void;
+  onEnrollBiometric: () => Promise<void>;
+  onLockNow: () => void;
 }
 
 const LAYOUT_OPTIONS: Array<{ id: MultiViewLayout; label: string; desc: string }> = [
@@ -202,6 +213,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onEnableBrowserNotifications,
   appVersion,
   onOpenPrivacyPolicy,
+  hasPinLock,
+  biometricSupported,
+  biometricConfigured,
+  onToggleSecurityLock,
+  onOpenPinSetup,
+  onEnrollBiometric,
+  onLockNow,
 }) => {
   const [subTab, setSubTab] = useState<SettingsSubTab>('player');
   const [favInput, setFavInput] = useState('');
@@ -1301,9 +1319,129 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 4: DISPLAY, ANDROID TV & APK BUILDER */}
+      {/* TAB 4: SECURITY, DISPLAY, ANDROID TV & APK BUILDER */}
       {subTab === 'app' && (
         <div className="flex flex-col gap-5">
+          {/* Fingerprint Lock, E2EE & Anti-Reverse-Engineering Vault */}
+          <section className="apk-card-3d rounded-2xl p-5 flex flex-col gap-4 border border-cyan-400/20">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="apk-btn-emerald-3d w-11 h-11 rounded-2xl text-slate-950 flex items-center justify-center shrink-0">
+                  <Fingerprint className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-xl font-bold text-slate-950 dark:text-white">
+                      Fingerprint Lock &amp; E2EE Security Vault
+                    </h2>
+                    <span className="rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-500 uppercase">
+                      SHA-256 · AES-GCM
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    ECDH P-256 end-to-end encrypted feeds, opaque URL tokens, R8 anti-decompile shield, and biometric app lock.
+                  </p>
+                </div>
+              </div>
+
+              {settings.fingerprintLockEnabled && hasPinLock && (
+                <button
+                  type="button"
+                  onClick={onLockNow}
+                  className="apk-btn-3d min-h-[40px] px-3.5 rounded-xl text-xs font-bold text-cyan-600 dark:text-cyan-300 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Lock Now</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              <ToggleTile
+                icon={Fingerprint}
+                title="App Fingerprint / PIN Lock"
+                description={
+                  hasPinLock ? 'Lock active with SHA-256 PIN' : 'Tap to set PIN & Fingerprint lock'
+                }
+                checked={settings.fingerprintLockEnabled}
+                onToggle={onToggleSecurityLock}
+              />
+              <ToggleTile
+                icon={Shield}
+                title="Screen Capture Shield"
+                description="Block screenshots / recent-apps preview"
+                checked={settings.screenShieldEnabled}
+                onToggle={() => onUpdateSetting('screenShieldEnabled', !settings.screenShieldEnabled)}
+              />
+              <ToggleTile
+                icon={ShieldCheck}
+                title="E2EE Strict Tunnel"
+                description="ECDH P-256 + HKDF-SHA256 + replay check"
+                checked={settings.e2eeStrictMode}
+                onToggle={() => onUpdateSetting('e2eeStrictMode', !settings.e2eeStrictMode)}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-200 dark:border-white/[0.06]">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenPinSetup}
+                  className="apk-btn-3d min-h-[38px] px-3.5 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>{hasPinLock ? 'Change Security PIN' : 'Set 4–6 Digit PIN'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void onEnrollBiometric()}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                    biometricConfigured
+                      ? 'apk-btn-emerald-3d text-slate-950'
+                      : 'apk-btn-3d text-slate-800 dark:text-cyan-300'
+                  }`}
+                >
+                  <Fingerprint className="w-3.5 h-3.5" />
+                  <span>
+                    {biometricConfigured
+                      ? 'Fingerprint Linked'
+                      : biometricSupported
+                        ? 'Link Fingerprint / Passkey'
+                        : 'Link Biometric Sensor'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                  Auto-Lock:
+                </span>
+                {(
+                  [
+                    { value: 0, label: 'Instant' },
+                    { value: 30, label: '30s' },
+                    { value: 60, label: '1m' },
+                    { value: 300, label: '5m' },
+                  ] as Array<{ value: LockTimeoutSec; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => onUpdateSetting('lockTimeoutSec', opt.value)}
+                    className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      settings.lockTimeoutSec === opt.value
+                        ? 'apk-btn-emerald-3d text-slate-950'
+                        : 'apk-btn-3d text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
           <section className="apk-card-3d rounded-2xl p-5 flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>

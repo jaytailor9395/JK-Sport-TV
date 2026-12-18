@@ -1,6 +1,6 @@
-import { BellRing, Bookmark, Flame, Play, Star, Trash2, Tv, X } from 'lucide-react';
+import { BellRing, Bookmark, Flame, ListVideo, Play, Star, Trash2, X } from 'lucide-react';
 import React from 'react';
-import type { MatchItem, MatchReminder, TvChannel } from '../types';
+import type { MatchItem, MatchReminder, OttChannel } from '../types';
 import { MatchCard } from './MatchCard';
 import { TeamBadge } from './TeamBadge';
 
@@ -8,7 +8,7 @@ interface HotstarSavedTabProps {
   savedMatches: MatchItem[];
   favoriteNames: string[];
   reminders: MatchReminder[];
-  starredChannels: TvChannel[];
+  starredChannels: OttChannel[];
   pinnedIdSet: Set<string>;
   reminderIdSet: Set<string>;
   remindersEnabled: boolean;
@@ -19,9 +19,9 @@ interface HotstarSavedTabProps {
   onToggleReminder: (m: MatchItem) => void;
   onRemoveReminder: (matchId: string) => void;
   onToggleFavoriteName: (name: string) => void;
-  onToggleFavoriteTv: (id: string) => void;
+  onToggleFavoriteChannel: (ch: OttChannel) => void;
   onWatchMatch: (m: MatchItem) => void;
-  onWatchChannel: (ch: TvChannel) => void;
+  onWatchChannel: (ch: OttChannel) => void;
   onBrowseMatches: () => void;
 }
 
@@ -40,7 +40,7 @@ export const HotstarSavedTab: React.FC<HotstarSavedTabProps> = ({
   onToggleReminder,
   onRemoveReminder,
   onToggleFavoriteName,
-  onToggleFavoriteTv,
+  onToggleFavoriteChannel,
   onWatchMatch,
   onWatchChannel,
   onBrowseMatches,
@@ -63,7 +63,7 @@ export const HotstarSavedTab: React.FC<HotstarSavedTabProps> = ({
               Saved &amp; Following
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-slate-300">
-              Your pinned matches, favorite teams, starred Live TV channels, and alerts.
+              Your pinned matches, favorite teams, starred playlist channels, and alerts.
             </p>
           </div>
 
@@ -72,7 +72,7 @@ export const HotstarSavedTab: React.FC<HotstarSavedTabProps> = ({
               {savedMatches.length} Matches
             </span>
             <span className="rounded-xl bg-white/10 border border-white/10 px-3 py-1.5 text-xs font-mono font-bold text-amber-300">
-              {starredChannels.length} TV
+              {starredChannels.length} Channels
             </span>
             <span className="rounded-xl bg-white/10 border border-white/10 px-3 py-1.5 text-xs font-mono font-bold text-emerald-300">
               {reminders.length} Alerts
@@ -115,17 +115,17 @@ export const HotstarSavedTab: React.FC<HotstarSavedTabProps> = ({
         </section>
       )}
 
-      {/* 3. Starred Live TV Channels Rail */}
+      {/* 3. Starred Playlist Channels Rail */}
       {starredChannels.length > 0 && (
         <section className="flex flex-col gap-2.5">
           <h2 className="font-display text-xl font-bold text-slate-950 dark:text-white flex items-center gap-2">
-            <Tv className="w-4 h-4 text-cyan-400" />
-            <span>Pinned Live TV ({starredChannels.length})</span>
+            <ListVideo className="w-4 h-4 text-cyan-400" />
+            <span>Starred Playlist Channels ({starredChannels.length})</span>
           </h2>
           <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar py-1">
             {starredChannels.map((ch) => (
               <div
-                key={`saved-tv-${ch.id}`}
+                key={`saved-pl-${ch.id}`}
                 onClick={() => onWatchChannel(ch)}
                 role="button"
                 tabIndex={0}
@@ -135,14 +135,14 @@ export const HotstarSavedTab: React.FC<HotstarSavedTabProps> = ({
                     onWatchChannel(ch);
                   }
                 }}
-                className="shrink-0 w-[196px] apk-card-3d rounded-2xl p-3 flex items-center justify-between gap-2.5 cursor-pointer hover:border-cyan-400/40"
+                className="shrink-0 w-[204px] apk-card-3d rounded-2xl p-3 flex items-center justify-between gap-2.5 cursor-pointer hover:border-cyan-400/40"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <TeamBadge name={ch.name} logoUrl={ch.image} size="md" />
+                  <TeamBadge name={ch.name} logoUrl={ch.logo} size="md" />
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{ch.name}</div>
                     <div className="text-[10px] text-sky-600 dark:text-cyan-400 font-semibold truncate">
-                      ▶ Watch TV
+                      ▶ {ch.group || 'Watch Channel'}
                     </div>
                   </div>
                 </div>
@@ -150,7 +150,7 @@ export const HotstarSavedTab: React.FC<HotstarSavedTabProps> = ({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onToggleFavoriteTv(ch.id);
+                    onToggleFavoriteChannel(ch);
                   }}
                   aria-label="Unstar channel"
                   className="p-1 text-amber-400 cursor-pointer shrink-0"
@@ -230,7 +230,7 @@ export const HotstarSavedTab: React.FC<HotstarSavedTabProps> = ({
               Your Watchlist is empty
             </p>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md">
-              Tap the Bookmark icon on any match or Star any Live TV channel to access them in one tap here.
+              Tap the Bookmark icon on any match or Star any playlist channel to access them in one tap here.
             </p>
             <button
               type="button"

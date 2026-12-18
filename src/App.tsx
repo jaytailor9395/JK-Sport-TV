@@ -3,23 +3,21 @@ import {
   Bookmark,
   Eye,
   EyeOff,
+  Fingerprint,
   Flame,
   Headphones,
   LayoutGrid,
   ListOrdered,
+  ListVideo,
   Menu,
   Mic,
   MicOff,
-  MonitorPlay,
   Moon,
-  Play,
   RefreshCw,
   Search,
   Settings,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
-  Star,
   Sun,
   Tv,
   Wifi,
@@ -29,19 +27,19 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HotstarHome } from './components/HotstarHome';
-import { HotstarLiveTvTab } from './components/HotstarLiveTvTab';
 import { HotstarSavedTab } from './components/HotstarSavedTab';
 import { IdleScreensaverOverlay } from './components/IdleScreensaverOverlay';
 import { JkBrandLogo } from './components/JkBrandLogo';
 import { LiveLineupOrganizer } from './components/LiveLineupOrganizer';
 import { LiveStreamTile } from './components/LiveStreamTile';
 import { MatchCard } from './components/MatchCard';
+import { OttPlaylistsTab } from './components/OttPlaylistsTab';
 import { PrivacyConsentModal } from './components/PrivacyConsentModal';
+import { SecurityLockModal } from './components/SecurityLockModal';
 import { type FrontStreamOption, SettingsPanel } from './components/SettingsPanel';
 import { SplashScreen } from './components/SplashScreen';
 import { SportIcon } from './components/SportIcon';
 import { StreamPlayerModal } from './components/StreamPlayerModal';
-import { TeamBadge } from './components/TeamBadge';
 import { TournamentGroup } from './components/TournamentGroup';
 import {
   type AppSettings,
@@ -51,13 +49,28 @@ import {
   type MatchItem,
   type MatchReminder,
   type MultiViewLayout,
+  type OttChannel,
+  type OttPlaylist,
   type PlayerSession,
   type ScheduleFilter,
   type SportSummary,
   type ThemeMode,
-  type TvChannel,
 } from './types';
-import { fetchApiJson } from './utils/api';
+import {
+  fetchApiJson,
+  importM3uPlaylistE2ee,
+  importXtreamPlaylistE2ee,
+  parseM3uTextE2ee,
+} from './utils/api';
+import {
+  type PinLockRecord,
+  createPinLockRecord,
+  getRegisteredBiometricCredId,
+  isBiometricPlatformAvailable,
+  loadEncryptedVaultItem,
+  registerBiometricCredential,
+  saveEncryptedVaultItem,
+} from './utils/e2eeClient';
 import {
   getSmartSearchSuggestions,
   getSuggestedMatches,
@@ -74,7 +87,10 @@ const PINNED_STREAMS_KEY = 'arena24_pinned_streams_v1';
 const SHOW_FRONT_HUD_KEY = 'arena24_show_front_hud_v1';
 const SETTINGS_STORAGE_KEY = 'jksport_settings_v1';
 const FAVORITES_STORAGE_KEY = 'jksport_favorites_v1';
-const FAVORITE_TV_STORAGE_KEY = 'jksport_fav_tv_v1';
+const OTT_PLAYLISTS_VAULT_KEY = 'jksport_ott_playlists_v2';
+const FAVORITE_CHANNELS_KEY = 'jksport_fav_channels_v2';
+const RECENT_CHANNELS_KEY = 'jksport_recent_channels_v2';
+const PIN_LOCK_STORAGE_KEY = 'jksport_pin_lock_v2';
 const REMINDERS_STORAGE_KEY = 'jksport_reminders_v1';
 const PRIVACY_ACCEPTED_KEY = 'jksport_privacy_accepted_v1';
 const APP_VERSION_LABEL = 'v2.0.0';
@@ -310,28 +326,13 @@ export default function App() {
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [allEnabledMatches, setAllEnabledMatches] = useState<MatchItem[]>([]);
   const [featuredEvents, setFeaturedEvents] = useState<FeaturedEvent[]>([]);
-  const [tvChannels, setTvChannels] = useState<TvChannel[]>(() => {
-    try {
-      const raw = localStorage.getItem('jksport_tv_cache_v1');
-      if (raw) {
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed as TvChannel[];
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
-  const [selectedCountry, setSelectedCountry] = useState('');
+  const [playlists, setPlaylists] = useState<OttPlaylist[]>([]);
+  const [activePlaylistId, setActivePlaylistId] = useState<string>('');
+  const [playlistsHydrated, setPlaylistsHydrated] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState('');
 
   const [loadingMatches, setLoadingMatches] = useState(true);
-  const [loadingTv, setLoadingTv] = useState(false);
   const [matchesError, setMatchesError] = useState<string | null>(null);
-  const [tvError, setTvError] = useState<string | null>(null);
-  const tvInFlightRef = useRef<Promise<void> | null>(null);
 
   const [savedMatches, setSavedMatches] = useState<MatchItem[]>(() => {
     try {
@@ -342,15 +343,52 @@ export default function App() {
     }
   });
 
-  const [favoriteTvIds, setFavoriteTvIds] = useState<string[]>(() => {
+  const [favoriteChannels, setFavoriteChannels] = useState<OttChannel[]>(() => {
     try {
-      const raw = localStorage.getItem(FAVORITE_TV_STORAGE_KEY);
+      const raw = localStorage.getItem(FAVORITE_CHANNELS_KEY);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed)
+        ? (parsed as OttChannel[]).filter((c) => c && typeof c.id === 'string' && !c.id.startsWith('tv-'))
+        : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [recentChannelIds, setRecentChannelIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(RECENT_CHANNELS_KEY);
       const parsed = raw ? (JSON.parse(raw) as unknown) : [];
       return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
     } catch {
       return [];
     }
   });
+
+  const [pinRecord, setPinRecord] = useState<PinLockRecord | null>(() => {
+    try {
+      const raw = localStorage.getItem(PIN_LOCK_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as PinLockRecord) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isVaultLocked, setIsVaultLocked] = useState<boolean>(() => {
+    try {
+      const rawSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      const rawPin = localStorage.getItem(PIN_LOCK_STORAGE_KEY);
+      const parsedSettings = rawSettings ? (JSON.parse(rawSettings) as Partial<AppSettings>) : null;
+      return Boolean(parsedSettings?.fingerprintLockEnabled && rawPin);
+    } catch {
+      return false;
+    }
+  });
+  const [pinSetupOpen, setPinSetupOpen] = useState(false);
+  const [biometricSupported, setBiometricSupported] = useState(false);
+  const [biometricConfigured, setBiometricConfigured] = useState(() =>
+    Boolean(getRegisteredBiometricCredId())
+  );
+  const [tabBackgrounded, setTabBackgrounded] = useState(false);
 
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
   const [playerMinimized, setPlayerMinimized] = useState(false);
@@ -359,6 +397,7 @@ export default function App() {
   );
   const mainRef = useRef<HTMLElement | null>(null);
   const lastSyncMsRef = useRef<number>(Date.now());
+  const hiddenAtRef = useRef<number | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
 
   useEffect(() => {
@@ -550,58 +589,55 @@ export default function App() {
     }
   }, []);
 
-  const loadTvChannels = useCallback(async (force = false) => {
-    if (tvInFlightRef.current) {
-      return tvInFlightRef.current;
-    }
-    const task = (async () => {
-      setLoadingTv(true);
-      setTvError(null);
-      try {
-        const data = await fetchApiJson<{ channels?: TvChannel[] }>(
-          `/api/tv${force ? '?refresh=1' : ''}`
-        );
-        const list = Array.isArray(data.channels) ? data.channels : [];
-        if (list.length > 0) {
-          setTvChannels(list);
-          try {
-            localStorage.setItem('jksport_tv_cache_v1', JSON.stringify(list));
-          } catch {
-            // ignore storage quota
-          }
-        }
-      } catch {
-        setTvChannels((current) => {
-          if (current.length === 0) {
-            setTvError('Unable to load Live TV channels right now.');
-          }
-          return current;
-        });
-      } finally {
-        setLoadingTv(false);
-        tvInFlightRef.current = null;
-      }
-    })();
-    tvInFlightRef.current = task;
-    return task;
+  useEffect(() => {
+    void isBiometricPlatformAvailable().then(setBiometricSupported);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      localStorage.removeItem('jk_sports_tv_cache');
+    } catch {
+      // ignore storage cleanup errors
+    }
+    (async () => {
+      const saved = await loadEncryptedVaultItem<OttPlaylist[]>(OTT_PLAYLISTS_VAULT_KEY, []);
+      if (cancelled) return;
+      const userPlaylists = Array.isArray(saved)
+        ? saved.filter(
+            (p) =>
+              p &&
+              p.sourceType !== 'starter' &&
+              p.id !== 'starter-sports-pack' &&
+              p.id !== 'starter-sports'
+          )
+        : [];
+      if (userPlaylists.length > 0) {
+        setPlaylists(userPlaylists);
+        setActivePlaylistId(userPlaylists[0].id);
+      }
+      setPlaylistsHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!playlistsHydrated) return;
+    void saveEncryptedVaultItem(OTT_PLAYLISTS_VAULT_KEY, playlists);
+  }, [playlists, playlistsHydrated]);
 
   useEffect(() => {
     loadSportsSummary(false);
     loadFeatured(false);
-    const tvWarmTimer = window.setTimeout(() => {
-      void loadTvChannels(false);
-    }, 300);
-    return () => window.clearTimeout(tvWarmTimer);
-  }, [loadSportsSummary, loadFeatured, loadTvChannels]);
+  }, [loadSportsSummary, loadFeatured]);
 
   useEffect(() => {
     if (activeTab === 'matches') {
       loadMatches(selectedSport, enabledSports, false);
-    } else if (activeTab === 'tv' && (tvChannels.length === 0 || tvError)) {
-      void loadTvChannels(true);
     }
-  }, [activeTab, selectedSport, enabledSports, loadMatches, loadTvChannels, tvChannels.length, tvError]);
+  }, [activeTab, selectedSport, enabledSports, loadMatches]);
 
   // Configurable Auto-Sync Interval (15s / 30s / 60s / Off)
   useEffect(() => {
@@ -614,10 +650,26 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [settings.syncIntervalSec, activeTab, selectedSport, enabledSports, loadMatches, loadSportsSummary]);
 
-  // Foreground wakeup sync
+  // Foreground wakeup sync + auto-lock timeout + screen shield
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastSyncMsRef.current > 45000) {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        setTabBackgrounded(true);
+        return;
+      }
+      setTabBackgrounded(false);
+      if (
+        hiddenAtRef.current !== null &&
+        settings.fingerprintLockEnabled &&
+        pinRecord &&
+        Date.now() - hiddenAtRef.current >= settings.lockTimeoutSec * 1000
+      ) {
+        setIsVaultLocked(true);
+      }
+      hiddenAtRef.current = null;
+
+      if (Date.now() - lastSyncMsRef.current > 45000) {
         loadSportsSummary(true);
         loadFeatured(true);
         loadMatches(selectedSport, enabledSports, true);
@@ -625,7 +677,16 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [selectedSport, enabledSports, loadMatches, loadSportsSummary, loadFeatured]);
+  }, [
+    selectedSport,
+    enabledSports,
+    loadMatches,
+    loadSportsSummary,
+    loadFeatured,
+    settings.fingerprintLockEnabled,
+    settings.lockTimeoutSec,
+    pinRecord,
+  ]);
 
   // Reminder Watcher (checks every 20s whether any reminded match starts within 5 min or went live)
   useEffect(() => {
@@ -688,9 +749,9 @@ export default function App() {
   // Android TV / D-Pad Keyboard Remote Tab Navigation
   useEffect(() => {
     if (!settings.tvRemoteMode) return;
-    const order: AppTab[] = ['matches', 'tv', 'saved', 'settings'];
+    const order: AppTab[] = ['matches', 'playlists', 'saved', 'settings'];
     const onKeyDown = (e: KeyboardEvent) => {
-      if (playerSession || lineupModalOpen || drawerOpen) return;
+      if (playerSession || lineupModalOpen || drawerOpen || isVaultLocked || pinSetupOpen) return;
       const activeEl = document.activeElement;
       if (activeEl && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName)) return;
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -704,7 +765,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settings.tvRemoteMode, activeTab, playerSession, lineupModalOpen, drawerOpen]);
+  }, [settings.tvRemoteMode, activeTab, playerSession, lineupModalOpen, drawerOpen, isVaultLocked, pinSetupOpen]);
 
   const handleVoiceSearch = () => {
     if (voiceListening && recognitionRef.current) {
@@ -759,35 +820,170 @@ export default function App() {
   const handleManualRefresh = () => {
     loadSportsSummary(true);
     loadFeatured(true);
-    if (activeTab === 'tv') {
-      loadTvChannels(true);
+    if (activeTab === 'playlists') {
+      const activePl = playlists.find((p) => p.id === activePlaylistId) || playlists[0];
+      if (activePl?.sourceType === 'm3u') {
+        void handleRefreshPlaylist(activePl);
+      }
     } else {
       loadMatches(selectedSport, enabledSports, true);
     }
   };
 
   const savedIds = useMemo(() => new Set(savedMatches.map((m) => m.id)), [savedMatches]);
-  const favoriteTvIdSet = useMemo(() => new Set(favoriteTvIds), [favoriteTvIds]);
-  const starredTvChannels = useMemo(
-    () => tvChannels.filter((c) => favoriteTvIdSet.has(c.id)),
-    [tvChannels, favoriteTvIdSet]
+  const favoriteChannelIds = useMemo(
+    () => new Set(favoriteChannels.map((c) => c.id)),
+    [favoriteChannels]
+  );
+  const allPlaylistChannels = useMemo(
+    () => (playlists.find((p) => p.id === activePlaylistId) || playlists[0])?.channels || [],
+    [playlists, activePlaylistId]
   );
   const pinnedIdSet = useMemo(() => new Set(pinnedStreamIds), [pinnedStreamIds]);
   const reminderIdSet = useMemo(() => new Set(reminders.map((r) => r.matchId)), [reminders]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(FAVORITE_TV_STORAGE_KEY, JSON.stringify(favoriteTvIds));
+      localStorage.setItem(FAVORITE_CHANNELS_KEY, JSON.stringify(favoriteChannels));
     } catch {
       // ignore storage errors
     }
-  }, [favoriteTvIds]);
+  }, [favoriteChannels]);
 
-  const toggleFavoriteTv = useCallback((channelId: string) => {
-    setFavoriteTvIds((prev) =>
-      prev.includes(channelId) ? prev.filter((id) => id !== channelId) : [channelId, ...prev]
-    );
+  useEffect(() => {
+    try {
+      localStorage.setItem(RECENT_CHANNELS_KEY, JSON.stringify(recentChannelIds));
+    } catch {
+      // ignore storage errors
+    }
+  }, [recentChannelIds]);
+
+  const toggleFavoriteChannel = useCallback((ch: OttChannel) => {
+    setFavoriteChannels((prev) => {
+      const exists = prev.some((c) => c.id === ch.id);
+      return exists ? prev.filter((c) => c.id !== ch.id) : [ch, ...prev];
+    });
   }, []);
+
+  const handleImportM3uUrl = async (name: string, url: string) => {
+    const res = await importM3uPlaylistE2ee(url);
+    const pl: OttPlaylist = {
+      id: `m3u-${Date.now()}`,
+      name,
+      sourceType: 'm3u',
+      sourceSummary: url,
+      updatedAt: res.updatedAt || new Date().toISOString(),
+      channels: res.channels,
+    };
+    setPlaylists((prev) => [pl, ...prev]);
+    setActivePlaylistId(pl.id);
+    notify(`Imported ${res.channels.length} channels into ${name}`);
+  };
+
+  const handleImportXtream = async (
+    name: string,
+    serverUrl: string,
+    username: string,
+    password: string
+  ) => {
+    const res = await importXtreamPlaylistE2ee({ serverUrl, username, password });
+    const pl: OttPlaylist = {
+      id: `xt-${Date.now()}`,
+      name,
+      sourceType: 'xtream',
+      sourceSummary: `${serverUrl} (${username})`,
+      expiresAt: res.expiresAt,
+      updatedAt: res.updatedAt || new Date().toISOString(),
+      channels: res.channels,
+    };
+    setPlaylists((prev) => [pl, ...prev]);
+    setActivePlaylistId(pl.id);
+    notify(`Connected Xtream portal (${res.channels.length} channels)`);
+  };
+
+  const handleParseM3uText = async (name: string, content: string) => {
+    const res = await parseM3uTextE2ee(content);
+    const pl: OttPlaylist = {
+      id: `local-${Date.now()}`,
+      name,
+      sourceType: 'local',
+      sourceSummary: 'Local M3U File',
+      updatedAt: res.updatedAt || new Date().toISOString(),
+      channels: res.channels,
+    };
+    setPlaylists((prev) => [pl, ...prev]);
+    setActivePlaylistId(pl.id);
+    notify(`Loaded ${res.channels.length} channels from ${name}`);
+  };
+
+  const handleRefreshPlaylist = async (pl: OttPlaylist) => {
+    if (pl.sourceType === 'm3u') {
+      const res = await importM3uPlaylistE2ee(pl.sourceSummary);
+      setPlaylists((prev) =>
+        prev.map((item) =>
+          item.id === pl.id
+            ? { ...item, channels: res.channels, updatedAt: res.updatedAt || new Date().toISOString() }
+            : item
+        )
+      );
+      notify(`Reloaded ${res.channels.length} channels`);
+    }
+  };
+
+  const handleDeletePlaylist = (id: string) => {
+    setPlaylists((prev) => {
+      const remaining = prev.filter((p) => p.id !== id);
+      if (activePlaylistId === id) {
+        setActivePlaylistId(remaining[0]?.id || '');
+      }
+      return remaining;
+    });
+    notify('Playlist removed from encrypted vault');
+  };
+
+  const handleToggleSecurityLock = () => {
+    if (settings.fingerprintLockEnabled) {
+      updateSetting('fingerprintLockEnabled', false);
+      setIsVaultLocked(false);
+      notify('App lock disabled');
+      return;
+    }
+    if (pinRecord) {
+      updateSetting('fingerprintLockEnabled', true);
+      notify('Fingerprint & PIN vault lock enabled');
+    } else {
+      setPinSetupOpen(true);
+    }
+  };
+
+  const handleSetupPinComplete = async (newPin: string) => {
+    const record = await createPinLockRecord(newPin);
+    setPinRecord(record);
+    try {
+      localStorage.setItem(PIN_LOCK_STORAGE_KEY, JSON.stringify(record));
+    } catch {
+      // ignore storage errors
+    }
+    updateSetting('fingerprintLockEnabled', true);
+    setPinSetupOpen(false);
+    notify('SHA-256 Security PIN saved & Vault Lock active');
+  };
+
+  const handleEnrollBiometric = async () => {
+    const res = await registerBiometricCredential();
+    if (res.ok) {
+      setBiometricConfigured(true);
+      updateSetting('biometricUnlockPreferred', true);
+      if (!pinRecord) {
+        setPinSetupOpen(true);
+      } else {
+        updateSetting('fingerprintLockEnabled', true);
+      }
+      notify('Fingerprint / Passkey linked to Security Vault');
+    } else {
+      notify(res.error || 'Fingerprint setup unavailable in browser frame');
+    }
+  };
 
   const toggleSaveMatch = useCallback((match: MatchItem) => {
     setSavedMatches((prev) => {
@@ -1102,26 +1298,6 @@ export default function App() {
     });
   }, [featuredEvents, enabledSports, selectedSport, searchQuery]);
 
-  const tvCountries = useMemo(() => {
-    const set = new Set<string>();
-    for (const ch of tvChannels) {
-      if (ch.country) set.add(ch.country);
-    }
-    return Array.from(set).sort();
-  }, [tvChannels]);
-
-  const filteredTv = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return tvChannels.filter((ch) => {
-      if (selectedCountry && ch.country !== selectedCountry) return false;
-      if (q) {
-        const hay = `${ch.name} ${ch.country} ${ch.category}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [tvChannels, selectedCountry, searchQuery]);
-
   const totalLiveVisible = useMemo(
     () => visibleSports.reduce((sum, s) => sum + s.liveCount, 0),
     [visibleSports]
@@ -1160,19 +1336,22 @@ export default function App() {
     });
   };
 
-  const openTvPlayer = (ch: TvChannel) => {
+  const openPlaylistChannelPlayer = (ch: OttChannel, playlistName = 'OTT Playlist') => {
     setUnmutedStreamId(null);
     setPlayerMinimized(false);
+    setRecentChannelIds((prev) => [ch.id, ...prev.filter((id) => id !== ch.id)].slice(0, 30));
     setPlayerSession({
-      mode: 'tv',
+      mode: 'playlist',
       title: ch.name,
-      subtitle: `${ch.country} · ${ch.category}`,
+      subtitle: `${playlistName} · ${ch.group}`,
       servers: [
         {
           id: ch.id,
-          label: 'Live Feed',
-          quality: 'HD',
+          label: 'JK TV Player',
+          quality: ch.isDash ? 'DASH' : ch.isHls ? 'HLS' : 'TV',
           isHls: ch.isHls,
+          isDash: ch.isDash,
+          licenseUrl: ch.licenseUrl,
           playbackUrl: ch.playbackUrl,
         },
       ],
@@ -1194,7 +1373,7 @@ export default function App() {
 
   const navItems: Array<{ id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'matches', label: 'Matches', icon: Flame },
-    { id: 'tv', label: 'Live TV', icon: Tv },
+    { id: 'playlists', label: 'Playlists', icon: ListVideo },
     { id: 'saved', label: 'Saved', icon: Bookmark },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -1242,7 +1421,7 @@ export default function App() {
         />
       )}
       <PrivacyConsentModal
-        open={!showSplash && (!privacyAccepted || privacyViewerOpen)}
+        open={!showSplash && !isVaultLocked && (!privacyAccepted || privacyViewerOpen)}
         readOnly={privacyAccepted && privacyViewerOpen}
         appVersion={APP_VERSION_LABEL}
         onAccept={() => {
@@ -1256,6 +1435,22 @@ export default function App() {
         }}
         onClose={() => setPrivacyViewerOpen(false)}
       />
+      <SecurityLockModal
+        open={!showSplash && (isVaultLocked || pinSetupOpen)}
+        mode={pinSetupOpen ? 'setup' : 'unlock'}
+        pinRecord={pinRecord}
+        biometricConfigured={biometricConfigured}
+        biometricPreferred={settings.biometricUnlockPreferred}
+        onUnlocked={() => setIsVaultLocked(false)}
+        onSetupPinComplete={handleSetupPinComplete}
+        onCancelSetup={() => setPinSetupOpen(false)}
+      />
+      {settings.screenShieldEnabled && tabBackgrounded && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-[95] bg-[#060913]/95 backdrop-blur-2xl"
+        />
+      )}
       {/* Desktop 3D Native App Top Bar */}
       <header className="hidden lg:block sticky top-0 z-30 apk-bar-3d backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
@@ -1567,7 +1762,7 @@ export default function App() {
             liveMatchesList={liveMatchesList}
             suggestedMatches={suggestedMatches}
             featuredEvents={visibleFeatured}
-            tvChannels={tvChannels}
+            playlistChannels={allPlaylistChannels}
             savedIds={savedIds}
             reminderIds={reminderIdSet}
             favoriteNames={favoriteNames}
@@ -1576,8 +1771,8 @@ export default function App() {
             matchesError={matchesError}
             onOpenMatch={openMatchPlayer}
             onOpenFeatured={openFeaturedPlayer}
-            onOpenTvChannel={openTvPlayer}
-            onGoToTvTab={() => setActiveTab('tv')}
+            onOpenPlaylistChannel={(ch) => openPlaylistChannelPlayer(ch, 'Playlist Quick Rail')}
+            onGoToPlaylistsTab={() => setActiveTab('playlists')}
             onToggleSave={toggleSaveMatch}
             onToggleReminder={toggleReminder}
             onOpenMultiViewOrganizer={() => setLineupModalOpen(true)}
@@ -1694,25 +1889,26 @@ export default function App() {
           />
         )}
 
-        {/* TAB 2: LIVE TV */}
-        {activeTab === 'tv' && (
-          <HotstarLiveTvTab
-            tvChannels={tvChannels}
-            filteredTv={filteredTv}
-            tvCountries={tvCountries}
-            selectedCountry={selectedCountry}
-            onSelectCountry={setSelectedCountry}
+        {/* TAB 2: OTT NAVIGATOR PLAYLISTS */}
+        {activeTab === 'playlists' && (
+          <OttPlaylistsTab
+            playlists={playlists}
+            activePlaylistId={activePlaylistId}
+            onSelectPlaylist={setActivePlaylistId}
+            onDeletePlaylist={handleDeletePlaylist}
+            onRefreshPlaylist={handleRefreshPlaylist}
+            onImportM3uUrl={handleImportM3uUrl}
+            onImportXtream={handleImportXtream}
+            onParseM3uText={handleParseM3uText}
+            favoriteChannelIds={favoriteChannelIds}
+            recentChannelIds={recentChannelIds}
+            onToggleFavoriteChannel={toggleFavoriteChannel}
+            onPlayChannelFullscreen={openPlaylistChannelPlayer}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             voiceSearchEnabled={settings.voiceSearchEnabled}
             voiceListening={voiceListening}
             onVoiceSearch={handleVoiceSearch}
-            favoriteTvIds={favoriteTvIdSet}
-            onToggleFavoriteTv={toggleFavoriteTv}
-            loadingTv={loadingTv}
-            tvError={tvError}
-            onRetry={() => loadTvChannels(true)}
-            onOpenChannel={openTvPlayer}
           />
         )}
 
@@ -1722,7 +1918,7 @@ export default function App() {
             savedMatches={savedMatches}
             favoriteNames={favoriteNames}
             reminders={reminders}
-            starredChannels={starredTvChannels}
+            starredChannels={favoriteChannels}
             pinnedIdSet={pinnedIdSet}
             reminderIdSet={reminderIdSet}
             remindersEnabled={settings.remindersEnabled}
@@ -1733,9 +1929,9 @@ export default function App() {
             onToggleReminder={toggleReminder}
             onRemoveReminder={(id) => setReminders((prev) => prev.filter((r) => r.matchId !== id))}
             onToggleFavoriteName={handleToggleFavoriteName}
-            onToggleFavoriteTv={toggleFavoriteTv}
+            onToggleFavoriteChannel={toggleFavoriteChannel}
             onWatchMatch={openMatchPlayer}
-            onWatchChannel={openTvPlayer}
+            onWatchChannel={(ch) => openPlaylistChannelPlayer(ch, 'Starred Channels')}
             onBrowseMatches={() => setActiveTab('matches')}
           />
         )}
@@ -1788,6 +1984,13 @@ export default function App() {
             onEnableBrowserNotifications={handleEnableBrowserNotifications}
             appVersion={APP_VERSION_LABEL}
             onOpenPrivacyPolicy={() => setPrivacyViewerOpen(true)}
+            hasPinLock={Boolean(pinRecord)}
+            biometricSupported={biometricSupported}
+            biometricConfigured={biometricConfigured}
+            onToggleSecurityLock={handleToggleSecurityLock}
+            onOpenPinSetup={() => setPinSetupOpen(true)}
+            onEnrollBiometric={handleEnrollBiometric}
+            onLockNow={() => setIsVaultLocked(true)}
           />
         )}
       </main>
@@ -1797,6 +2000,8 @@ export default function App() {
         theme={theme}
         paused={
           showSplash ||
+          isVaultLocked ||
+          pinSetupOpen ||
           !privacyAccepted ||
           privacyViewerOpen ||
           drawerOpen ||
@@ -1920,8 +2125,8 @@ export default function App() {
                       {allCategoryLiveMatches.length} Live
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 px-2.5 py-1 text-sky-700 dark:text-cyan-300">
-                      <Tv className="w-3 h-3" />
-                      {tvChannels.length} TV
+                      <ListVideo className="w-3 h-3" />
+                      {allPlaylistChannels.length} Channels
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-lg bg-amber-400/15 border border-amber-400/30 px-2.5 py-1 text-amber-700 dark:text-amber-300">
                       <Bookmark className="w-3 h-3" />
@@ -1959,8 +2164,8 @@ export default function App() {
                         {item.id === 'matches' && (
                           <span className="font-mono text-xs">{totalLiveVisible}</span>
                         )}
-                        {item.id === 'tv' && tvChannels.length > 0 && (
-                          <span className="font-mono text-xs">{tvChannels.length}</span>
+                        {item.id === 'playlists' && allPlaylistChannels.length > 0 && (
+                          <span className="font-mono text-xs">{allPlaylistChannels.length}</span>
                         )}
                         {item.id === 'saved' && savedMatches.length > 0 && (
                           <span className="font-mono text-xs">{savedMatches.length}</span>
@@ -1968,6 +2173,22 @@ export default function App() {
                       </button>
                     );
                   })}
+                  {settings.fingerprintLockEnabled && pinRecord && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        setIsVaultLocked(true);
+                      }}
+                      className="apk-btn-3d min-h-[42px] px-3.5 rounded-xl text-xs font-bold text-emerald-500 flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Fingerprint className="w-4 h-4" />
+                        <span>Lock App Vault</span>
+                      </span>
+                      <span className="font-mono text-[10px]">SHA-256</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Quick Sports Categories Jump */}

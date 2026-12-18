@@ -1,9 +1,9 @@
 package com.jksporttv.nativeapp.ui
 
 import android.app.Application
-import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.jksporttv.nativeapp.data.PlaylistParser
 import com.jksporttv.nativeapp.data.SportsRepository
 import com.jksporttv.nativeapp.model.ALL_17_SPORTS
 import com.jksporttv.nativeapp.model.AppSettings
@@ -12,14 +12,17 @@ import com.jksporttv.nativeapp.model.MatchDetail
 import com.jksporttv.nativeapp.model.MatchItem
 import com.jksporttv.nativeapp.model.MatchReminder
 import com.jksporttv.nativeapp.model.MatchStatus
+import com.jksporttv.nativeapp.model.OttChannel
+import com.jksporttv.nativeapp.model.OttPlaylist
 import com.jksporttv.nativeapp.model.PlayerSession
+import com.jksporttv.nativeapp.model.PlaylistSourceType
 import com.jksporttv.nativeapp.model.ScheduleFilter
 import com.jksporttv.nativeapp.model.SportCategory
 import com.jksporttv.nativeapp.model.StreamServer
-import com.jksporttv.nativeapp.model.TvChannel
 import com.jksporttv.nativeapp.model.VideoQualityPreset
 import com.jksporttv.nativeapp.notifications.NativeActions
 import com.jksporttv.nativeapp.security.SecurityGuard
+import com.jksporttv.nativeapp.security.SecurityVault
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +39,7 @@ import java.util.TimeZone
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    val repo = SportsRepository()
+    val repo = SportsRepository(application)
     private val prefs = SecurityGuard.createSecurePrefs(application)
 
     private val _activeTab = MutableStateFlow(AppTab.MATCHES)
@@ -73,23 +76,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _matchesError = MutableStateFlow<String?>(null)
     val matchesError: StateFlow<String?> = _matchesError.asStateFlow()
 
-    private val _tvChannels = MutableStateFlow<List<TvChannel>>(loadCachedTvChannels())
-    val tvChannels: StateFlow<List<TvChannel>> = _tvChannels.asStateFlow()
+    // OTT Navigator Playlists State
+    private val _playlists = MutableStateFlow<List<OttPlaylist>>(loadPlaylists())
+    val playlists: StateFlow<List<OttPlaylist>> = _playlists.asStateFlow()
 
-    private val _loadingTv = MutableStateFlow(false)
-    val loadingTv: StateFlow<Boolean> = _loadingTv.asStateFlow()
+    private val _activePlaylistId = MutableStateFlow(
+        prefs.getString("active_playlist_id", _playlists.value.firstOrNull()?.id ?: "")
+            ?: ""
+    )
+    val activePlaylistId: StateFlow<String> = _activePlaylistId.asStateFlow()
 
-    private val _tvError = MutableStateFlow<String?>(null)
-    val tvError: StateFlow<String?> = _tvError.asStateFlow()
+    private val _loadingPlaylist = MutableStateFlow(false)
+    val loadingPlaylist: StateFlow<Boolean> = _loadingPlaylist.asStateFlow()
 
-    private val _tvSearch = MutableStateFlow("")
-    val tvSearch: StateFlow<String> = _tvSearch.asStateFlow()
+    private val _playlistError = MutableStateFlow<String?>(null)
+    val playlistError: StateFlow<String?> = _playlistError.asStateFlow()
 
-    private val _selectedTvCountry = MutableStateFlow("All")
-    val selectedTvCountry: StateFlow<String> = _selectedTvCountry.asStateFlow()
+    private val _playlistSearch = MutableStateFlow("")
+    val playlistSearch: StateFlow<String> = _playlistSearch.asStateFlow()
 
-    private val _favoriteTvIds = MutableStateFlow(loadStringList("favorite_tv_ids", emptyList()).toSet())
-    val favoriteTvIds: StateFlow<Set<String>> = _favoriteTvIds.asStateFlow()
+    private val _selectedPlaylistGroup = MutableStateFlow("All")
+    val selectedPlaylistGroup: StateFlow<String> = _selectedPlaylistGroup.asStateFlow()
+
+    private val _favoriteChannelIds = MutableStateFlow(loadStringList("favorite_ott_ids", emptyList()).toSet())
+    val favoriteChannelIds: StateFlow<Set<String>> = _favoriteChannelIds.asStateFlow()
+
+    private val _recentChannelIds = MutableStateFlow(loadStringList("recent_ott_ids", emptyList()))
+    val recentChannelIds: StateFlow<List<String>> = _recentChannelIds.asStateFlow()
 
     private val _savedIds = MutableStateFlow(loadStringList("saved_ids", emptyList()).toSet())
     val savedIds: StateFlow<Set<String>> = _savedIds.asStateFlow()
@@ -111,6 +124,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    // App Biometric + Salted SHA-256 PIN Lock State
+    private val _hasPinLock = MutableStateFlow(
+        !prefs.getString("pin_hash_sha256", null).isNullOrBlank()
+    )
+    val hasPinLock: StateFlow<Boolean> = _hasPinLock.asStateFlow()
+
+    private val _isVaultLocked = MutableStateFlow(
+        _settings.value.fingerprintLockEnabled || _hasPinLock.value
+    )
+    val isVaultLocked: StateFlow<Boolean> = _isVaultLocked.asStateFlow()
+
+    private val _pinLockError = MutableStateFlow<String?>(null)
+    val pinLockError: StateFlow<String?> = _pinLockError.asStateFlow()
 
     private val _playerSession = MutableStateFlow<PlayerSession?>(null)
     val playerSession: StateFlow<PlayerSession?> = _playerSession.asStateFlow()
@@ -137,15 +164,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var syncJob: Job? = null
     private var detailPollJob: Job? = null
     private var reminderLoopJob: Job? = null
-
-    private var tvFetchJob: Job? = null
+    private var backgroundEnteredAtMs: Long = 0L
 
     init {
         refreshMatches()
         viewModelScope.launch {
             delay(350L)
             refreshSportsCounts()
-            refreshTvChannels()
         }
         restartAutoSyncLoop()
         startReminderWatcher()
@@ -157,9 +182,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setActiveTab(tab: AppTab) {
         _activeTab.value = tab
-        if (tab == AppTab.TV && (_tvChannels.value.isEmpty() || _tvError.value != null)) {
-            refreshTvChannels()
-        }
     }
 
     fun setSelectedSport(sportId: String) {
@@ -175,19 +197,123 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = q
     }
 
-    fun setTvSearch(q: String) {
-        _tvSearch.value = q
+    fun setPlaylistSearch(q: String) {
+        _playlistSearch.value = q
     }
 
-    fun setSelectedTvCountry(country: String) {
-        _selectedTvCountry.value = country
+    fun setSelectedPlaylistGroup(group: String) {
+        _selectedPlaylistGroup.value = group
     }
 
-    fun toggleFavoriteTv(channelId: String) {
-        val next = _favoriteTvIds.value.toMutableSet()
+    fun selectPlaylist(playlistId: String) {
+        _activePlaylistId.value = playlistId
+        _selectedPlaylistGroup.value = "All"
+        prefs.edit().putString("active_playlist_id", playlistId).apply()
+    }
+
+    fun toggleFavoriteChannel(channelId: String) {
+        val next = _favoriteChannelIds.value.toMutableSet()
         if (next.contains(channelId)) next.remove(channelId) else next.add(channelId)
-        _favoriteTvIds.value = next
-        saveStringList("favorite_tv_ids", next.toList())
+        _favoriteChannelIds.value = next
+        saveStringList("favorite_ott_ids", next.toList())
+    }
+
+    fun importM3uUrl(name: String, url: String, onDone: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            _loadingPlaylist.value = true
+            _playlistError.value = null
+            val plId = "m3u_${System.currentTimeMillis()}"
+            runCatching { repo.importM3uPlaylist(url, plId) }
+                .onSuccess { channels ->
+                    val playlist = OttPlaylist(
+                        id = plId,
+                        name = name.trim().ifBlank { "M3U Playlist" },
+                        sourceType = PlaylistSourceType.M3U_URL,
+                        sourceLabel = "Encrypted Link Import",
+                        serverInfo = "${channels.size} Channels",
+                        channels = channels
+                    )
+                    upsertPlaylist(playlist)
+                    _loadingPlaylist.value = false
+                    onDone(true, null)
+                }
+                .onFailure { err ->
+                    _loadingPlaylist.value = false
+                    onDone(false, err.message ?: "Failed to load M3U URL")
+                }
+        }
+    }
+
+    fun importXtream(
+        name: String,
+        serverUrl: String,
+        username: String,
+        password: String,
+        onDone: (Boolean, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            _loadingPlaylist.value = true
+            _playlistError.value = null
+            val plId = "xt_${System.currentTimeMillis()}"
+            runCatching { repo.importXtreamPlaylist(serverUrl, username, password, plId) }
+                .onSuccess { res ->
+                    val playlist = OttPlaylist(
+                        id = plId,
+                        name = name.trim().ifBlank { res.playlistName },
+                        sourceType = PlaylistSourceType.XTREAM,
+                        sourceLabel = "Xtream Encrypted Portal",
+                        serverInfo = res.serverInfo,
+                        channels = res.channels
+                    )
+                    upsertPlaylist(playlist)
+                    _loadingPlaylist.value = false
+                    onDone(true, null)
+                }
+                .onFailure { err ->
+                    _loadingPlaylist.value = false
+                    onDone(false, err.message ?: "Xtream login failed")
+                }
+        }
+    }
+
+    fun importLocalM3uText(name: String, rawText: String, onDone: (Boolean, String?) -> Unit) {
+        val plId = "loc_${System.currentTimeMillis()}"
+        val channels = PlaylistParser.parseM3u(rawText, plId)
+        if (channels.isEmpty()) {
+            onDone(false, "No valid http/https stream links found inside M3U text or file.")
+            return
+        }
+        val playlist = OttPlaylist(
+            id = plId,
+            name = name.trim().ifBlank { "Local Playlist" },
+            sourceType = PlaylistSourceType.LOCAL,
+            sourceLabel = "Local File / Text",
+            serverInfo = "${channels.size} Channels",
+            channels = channels
+        )
+        upsertPlaylist(playlist)
+        onDone(true, null)
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        val remaining = _playlists.value.filterNot { it.id == playlistId }
+        _playlists.value = remaining
+        savePlaylists(remaining)
+        if (_activePlaylistId.value == playlistId) {
+            val fallbackId = remaining.firstOrNull()?.id ?: ""
+            _activePlaylistId.value = fallbackId
+            _selectedPlaylistGroup.value = "All"
+            prefs.edit().putString("active_playlist_id", fallbackId).apply()
+        }
+    }
+
+    private fun upsertPlaylist(playlist: OttPlaylist) {
+        val current = _playlists.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == playlist.id }
+        if (idx >= 0) current[idx] = playlist else current.add(0, playlist)
+        _playlists.value = current
+        savePlaylists(current)
+        selectPlaylist(playlist.id)
     }
 
     fun toggleMultiViewPin(matchId: String) {
@@ -214,7 +340,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshSportsCounts() {
         viewModelScope.launch {
-            runCatching { repo.fetchSportsCounts() }.onSuccess { list ->
+            val allowFallback = !_settings.value.e2eeStrictMode
+            runCatching { repo.fetchSportsCounts(allowFallback) }.onSuccess { list ->
                 if (list.isNotEmpty()) _sports.value = list
             }
         }
@@ -226,41 +353,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _matchesError.value = null
             val scope = _selectedSport.value
             val enabled = _enabledSports.value
+            val allowFallback = !_settings.value.e2eeStrictMode
             runCatching {
                 if (scope == "all") {
-                    repo.fetchMatchesForSports(enabled)
+                    repo.fetchMatchesForSports(enabled, allowFallback)
                 } else {
-                    repo.fetchMatchesForSport(scope)
+                    repo.fetchMatchesForSport(scope, allowFallback)
                 }
             }.onSuccess { list ->
                 _matches.value = list
                 _lastSyncLabel.value = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
                 checkRemindersNow(list)
             }.onFailure {
-                _matchesError.value = "Unable to load live matches. Tap Retry."
+                _matchesError.value = "Unable to load live matches via encrypted tunnel. Tap Retry."
             }
             _loadingMatches.value = false
         }
     }
 
-    fun refreshTvChannels() {
-        if (tvFetchJob?.isActive == true) return
-        tvFetchJob = viewModelScope.launch {
-            _loadingTv.value = true
-            _tvError.value = null
-            runCatching { repo.fetchTvChannels() }
-                .onSuccess { list ->
-                    if (list.isNotEmpty()) {
-                        _tvChannels.value = list
-                        saveCachedTvChannels(list)
-                    }
-                }
-                .onFailure {
-                    if (_tvChannels.value.isEmpty()) {
-                        _tvError.value = "Unable to load Live TV channels."
-                    }
-                }
-            _loadingTv.value = false
+    fun setupSecurityPin(pin: String, enableBiometric: Boolean): Boolean {
+        val clean = pin.filter { it.isDigit() }
+        if (clean.length !in 4..6) return false
+        val salt = SecurityVault.generateSaltHex()
+        val digest = SecurityVault.derivePinDigestHex(clean, salt)
+        prefs.edit()
+            .putString("pin_salt_hex", salt)
+            .putString("pin_hash_sha256", digest)
+            .apply()
+        _hasPinLock.value = true
+        _pinLockError.value = null
+        updateSettings { it.copy(fingerprintLockEnabled = enableBiometric) }
+        return true
+    }
+
+    fun removeSecurityLock() {
+        prefs.edit()
+            .remove("pin_salt_hex")
+            .remove("pin_hash_sha256")
+            .apply()
+        _hasPinLock.value = false
+        _isVaultLocked.value = false
+        _pinLockError.value = null
+        updateSettings { it.copy(fingerprintLockEnabled = false) }
+    }
+
+    fun verifyPinAndUnlock(pin: String): Boolean {
+        val salt = prefs.getString("pin_salt_hex", "").orEmpty()
+        val expected = prefs.getString("pin_hash_sha256", "").orEmpty()
+        return if (SecurityVault.verifySaltedPin(pin, salt, expected)) {
+            _isVaultLocked.value = false
+            _pinLockError.value = null
+            true
+        } else {
+            _pinLockError.value = "Incorrect PIN. Try again."
+            false
+        }
+    }
+
+    fun unlockViaBiometric() {
+        _isVaultLocked.value = false
+        _pinLockError.value = null
+    }
+
+    fun clearPinLockError() {
+        _pinLockError.value = null
+    }
+
+    fun lockVaultNow() {
+        if (_settings.value.fingerprintLockEnabled || _hasPinLock.value) {
+            _isVaultLocked.value = true
+            _pinLockError.value = null
+        }
+    }
+
+    fun onAppMovedToBackground() {
+        backgroundEnteredAtMs = System.currentTimeMillis()
+    }
+
+    fun onAppReturnedFromBackground() {
+        if (backgroundEnteredAtMs == 0L) return
+        val elapsedMs = System.currentTimeMillis() - backgroundEnteredAtMs
+        backgroundEnteredAtMs = 0L
+        val lockConfigured = _settings.value.fingerprintLockEnabled || _hasPinLock.value
+        val thresholdMs = _settings.value.lockTimeoutSec * 1000L
+        if (lockConfigured && elapsedMs >= thresholdMs) {
+            _isVaultLocked.value = true
+            _pinLockError.value = null
         }
     }
 
@@ -378,7 +556,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _playerSession.value = PlayerSession(
             isMatch = true,
             title = match.title,
-            subtitle = "${match.sportLabel} • ${match.tournament}",
+            subtitle = "${match.sportLabel} · ${match.tournament}",
             matchId = match.id,
             sportId = match.sportId,
             initialMatch = match,
@@ -387,21 +565,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startDetailPolling(match.id)
     }
 
-    fun openTvPlayer(channel: TvChannel) {
+    fun openOttChannel(channel: OttChannel) {
         detailPollJob?.cancel()
         _activeMatchDetail.value = null
         _loadingDetail.value = false
+
+        val rec = listOf(channel.id) + _recentChannelIds.value.filterNot { it == channel.id }.take(19)
+        _recentChannelIds.value = rec
+        saveStringList("recent_ott_ids", rec)
+
         _playerSession.value = PlayerSession(
             isMatch = false,
             title = channel.name,
-            subtitle = "${channel.category} • ${channel.country}",
+            subtitle = "${channel.group}${if (channel.country.isNotBlank()) " · ${channel.country}" else ""}",
             servers = listOf(
                 StreamServer(
                     id = channel.id,
-                    label = "Live Channel",
-                    quality = "HD",
+                    label = "JK TV Player",
+                    quality = when {
+                        channel.isDash -> "DASH"
+                        channel.isHls -> "HLS"
+                        else -> "TV"
+                    },
                     isHls = channel.isHls,
-                    playbackUrl = channel.playbackUrl
+                    playbackUrl = channel.streamUrl,
+                    isDash = channel.isDash,
+                    licenseUrl = channel.licenseUrl
                 )
             )
         )
@@ -418,7 +607,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         detailPollJob = viewModelScope.launch {
             _loadingDetail.value = true
             while (isActive) {
-                runCatching { repo.fetchMatchDetail(matchId) }.onSuccess { detail ->
+                val allowFallback = !_settings.value.e2eeStrictMode
+                runCatching { repo.fetchMatchDetail(matchId, allowFallback) }.onSuccess { detail ->
                     _activeMatchDetail.value = detail
                     _loadingDetail.value = false
                 }.onFailure {
@@ -436,7 +626,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         syncJob = viewModelScope.launch {
             while (isActive) {
                 delay(interval * 1000L)
-                if (_activeTab.value == AppTab.MATCHES && _playerSession.value == null) {
+                if (_activeTab.value == AppTab.MATCHES && _playerSession.value == null && !_isVaultLocked.value) {
                     refreshMatches()
                 }
             }
@@ -547,43 +737,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.edit().putString("reminders_json", arr.toString()).apply()
     }
 
-    private fun loadCachedTvChannels(): List<TvChannel> {
-        val raw = prefs.getString("tv_channels_cache_json", null) ?: return emptyList()
+    private fun loadPlaylists(): List<OttPlaylist> {
+        val raw = prefs.getString("ott_playlists_json_v1", null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { idx ->
-                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
-                val url = obj.optString("playbackUrl", "")
-                if (url.isBlank()) return@mapNotNull null
-                TvChannel(
-                    id = obj.optString("id", "tv-$idx"),
-                    name = obj.optString("name", "Channel"),
-                    image = obj.optString("image", ""),
-                    country = obj.optString("country", "International"),
-                    category = obj.optString("category", "Sports"),
-                    isHls = obj.optBoolean("isHls", false),
-                    playbackUrl = url
+                val pObj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val plId = pObj.optString("id", "pl-$idx")
+                val srcName = pObj.optString("sourceType", PlaylistSourceType.M3U_URL.name)
+                val srcType = PlaylistSourceType.entries.find { it.name == srcName } ?: PlaylistSourceType.M3U_URL
+                if (plId == "starter-sports" || plId == "starter-sports-pack" || srcType == PlaylistSourceType.STARTER) {
+                    return@mapNotNull null
+                }
+                val chArr = pObj.optJSONArray("channels") ?: JSONArray()
+                val channels = (0 until chArr.length()).mapNotNull { cIdx ->
+                    val cObj = chArr.optJSONObject(cIdx) ?: return@mapNotNull null
+                    val streamUrl = SecurityVault.resolveUrl(cObj.optString("streamUrl", ""))
+                    if (!SecurityGuard.isSafeStreamUrl(streamUrl)) return@mapNotNull null
+                    OttChannel(
+                        id = cObj.optString("id", "${plId}_ch_$cIdx"),
+                        number = cObj.optInt("number", cIdx + 1),
+                        name = cObj.optString("name", "Channel ${cIdx + 1}"),
+                        group = cObj.optString("group", "General"),
+                        logo = SecurityVault.resolveUrl(cObj.optString("logo", "")),
+                        tvgId = cObj.optString("tvgId", ""),
+                        country = cObj.optString("country", ""),
+                        streamUrl = streamUrl,
+                        isHls = cObj.optBoolean("isHls", true),
+                        playlistId = plId
+                    )
+                }
+                OttPlaylist(
+                    id = plId,
+                    name = pObj.optString("name", "Playlist ${idx + 1}"),
+                    sourceType = srcType,
+                    sourceLabel = pObj.optString("sourceLabel", srcType.label),
+                    serverInfo = pObj.optString("serverInfo", "${channels.size} Channels"),
+                    addedAt = pObj.optLong("addedAt", System.currentTimeMillis()),
+                    channels = channels
                 )
             }
         }.getOrDefault(emptyList())
     }
 
-    private fun saveCachedTvChannels(channels: List<TvChannel>) {
+    private fun savePlaylists(playlists: List<OttPlaylist>) {
         val arr = JSONArray()
-        channels.take(500).forEach { ch ->
+        playlists.take(15).forEach { pl ->
+            val chArr = JSONArray()
+            pl.channels.take(6000).forEach { ch ->
+                chArr.put(
+                    JSONObject().apply {
+                        put("id", ch.id)
+                        put("number", ch.number)
+                        put("name", ch.name)
+                        put("group", ch.group)
+                        put("logo", ch.logo)
+                        put("tvgId", ch.tvgId)
+                        put("country", ch.country)
+                        put("streamUrl", ch.streamUrl)
+                        put("isHls", ch.isHls)
+                    }
+                )
+            }
             arr.put(
                 JSONObject().apply {
-                    put("id", ch.id)
-                    put("name", ch.name)
-                    put("image", ch.image)
-                    put("country", ch.country)
-                    put("category", ch.category)
-                    put("isHls", ch.isHls)
-                    put("playbackUrl", ch.playbackUrl)
+                    put("id", pl.id)
+                    put("name", pl.name)
+                    put("sourceType", pl.sourceType.name)
+                    put("sourceLabel", pl.sourceLabel)
+                    put("serverInfo", pl.serverInfo)
+                    put("addedAt", pl.addedAt)
+                    put("channels", chArr)
                 }
             )
         }
-        prefs.edit().putString("tv_channels_cache_json", arr.toString()).apply()
+        prefs.edit().putString("ott_playlists_json_v1", arr.toString()).apply()
     }
 
     private fun loadSettings(): AppSettings {
@@ -605,7 +833,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferredQuality = quality,
             multiViewLimit = prefs.getInt("multi_view_limit_v2", 0),
             tvMode = prefs.getBoolean("tv_mode", false),
-            syncIntervalSec = prefs.getInt("sync_interval", 30)
+            syncIntervalSec = prefs.getInt("sync_interval", 30),
+            fingerprintLockEnabled = prefs.getBoolean("fingerprint_lock_enabled", false),
+            screenShieldEnabled = prefs.getBoolean("screen_shield_enabled", true),
+            e2eeStrictMode = prefs.getBoolean("e2ee_strict_mode", true),
+            lockTimeoutSec = prefs.getInt("lock_timeout_sec", 0)
         )
     }
 
@@ -624,6 +856,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putInt("multi_view_limit_v2", s.multiViewLimit)
             .putBoolean("tv_mode", s.tvMode)
             .putInt("sync_interval", s.syncIntervalSec)
+            .putBoolean("fingerprint_lock_enabled", s.fingerprintLockEnabled)
+            .putBoolean("screen_shield_enabled", s.screenShieldEnabled)
+            .putBoolean("e2ee_strict_mode", s.e2eeStrictMode)
+            .putInt("lock_timeout_sec", s.lockTimeoutSec)
             .apply()
     }
 }

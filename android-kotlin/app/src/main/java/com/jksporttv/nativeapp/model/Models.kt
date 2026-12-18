@@ -4,7 +4,7 @@ import androidx.compose.runtime.Immutable
 
 enum class AppTab(val label: String) {
     MATCHES("Matches"),
-    TV("Live TV"),
+    PLAYLISTS("Playlists"),
     SAVED("Saved"),
     SETTINGS("Settings")
 }
@@ -59,7 +59,9 @@ data class StreamServer(
     val label: String,
     val quality: String,
     val isHls: Boolean,
-    val playbackUrl: String
+    val playbackUrl: String,
+    val isDash: Boolean = false,
+    val licenseUrl: String = ""
 )
 
 @Immutable
@@ -120,15 +122,38 @@ data class MatchReminder(
     val notified: Boolean = false
 )
 
+enum class PlaylistSourceType(val label: String) {
+    STARTER("Starter"),
+    M3U_URL("M3U URL"),
+    XTREAM("Xtream API"),
+    LOCAL("File / Text")
+}
+
 @Immutable
-data class TvChannel(
+data class OttChannel(
+    val id: String,
+    val number: Int,
+    val name: String,
+    val group: String,
+    val logo: String = "",
+    val tvgId: String = "",
+    val country: String = "",
+    val streamUrl: String,
+    val isHls: Boolean,
+    val playlistId: String,
+    val isDash: Boolean = false,
+    val licenseUrl: String = ""
+)
+
+@Immutable
+data class OttPlaylist(
     val id: String,
     val name: String,
-    val image: String,
-    val country: String,
-    val category: String,
-    val isHls: Boolean,
-    val playbackUrl: String
+    val sourceType: PlaylistSourceType,
+    val sourceLabel: String = "",
+    val serverInfo: String = "",
+    val addedAt: Long = System.currentTimeMillis(),
+    val channels: List<OttChannel> = emptyList()
 )
 
 @Immutable
@@ -156,7 +181,11 @@ data class AppSettings(
     val preferredQuality: VideoQualityPreset = VideoQualityPreset.AUTO,
     val multiViewLimit: Int = 0,
     val tvMode: Boolean = false,
-    val syncIntervalSec: Int = 30
+    val syncIntervalSec: Int = 30,
+    val fingerprintLockEnabled: Boolean = false,
+    val screenShieldEnabled: Boolean = true,
+    val e2eeStrictMode: Boolean = true,
+    val lockTimeoutSec: Int = 0
 )
 
 val ALL_17_SPORTS = listOf(
