@@ -105,6 +105,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -1056,9 +1057,9 @@ private fun MatchesTabScreen(
                                             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (ch.logo.isNotBlank()) {
+                                        if (ch.image.isNotBlank()) {
                                             AsyncImage(
-                                                model = ch.logo,
+                                                model = ch.image,
                                                 contentDescription = ch.name,
                                                 contentScale = ContentScale.Fit,
                                                 modifier = Modifier.size(40.dp)
@@ -1503,6 +1504,46 @@ private fun SpotlightHeroBannerCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TeamBadge(name: String, logoUrl: String, size: Dp = 36.dp) {
+    val initials = remember(name) {
+        val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        when {
+            parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase()
+            parts.isNotEmpty() -> parts[0].take(2).uppercase()
+            else -> "JK"
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0xFF101C36))
+            .border(1.dp, BrandCyan.copy(alpha = 0.35f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (logoUrl.isNotBlank()) {
+            AsyncImage(
+                model = logoUrl,
+                contentDescription = name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(size - 6.dp)
+                    .clip(CircleShape)
+            )
+        } else {
+            Text(
+                text = initials,
+                color = BrandCyan,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = (size.value * 0.34f).sp,
+                maxLines = 1
+            )
         }
     }
 }
