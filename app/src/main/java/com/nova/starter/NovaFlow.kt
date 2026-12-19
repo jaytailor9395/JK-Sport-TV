@@ -1,6 +1,5 @@
 package com.nova.starter
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -94,7 +93,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -172,18 +170,15 @@ private val waveLayers = listOf(
 // ---------------------------------------------------------------------------
 
 @Composable
-fun NovaFlow(onNotify: () -> Unit) {
-    val ctx = LocalContext.current
+fun NovaFlow(onNotify: () -> Unit, initialStage: Int = 0, onOnboardingComplete: () -> Unit = {},
+    onGoogleSignIn: suspend () -> Unit, isAuthLoading: Boolean, authError: String?) {
     val focus = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
 
     val intro = remember { Animatable(0f) }   // logo + waves + card rise (first launch)
     val pos = remember { Animatable(0f) }     // animated stage position 0..5
-    val mode = remember { Animatable(0f) }    // 0 = login, 1 = sign up
-    var stage by remember { mutableIntStateOf(0) }
-    var signup by remember { mutableStateOf(false) }
+    var stage by remember { mutableIntStateOf(initialStage) }
 
-    LaunchedEffect(Unit) { intro.animateTo(1f, tween(3200, easing = LinearEasing)) }
+    LaunchedEffect(Unit) { intro.animateTo(1f, tween(if (initialStage == 0) 3200 else 900, easing = LinearEasing)) }
     LaunchedEffect(stage) { pos.animateTo(stage.toFloat(), tween(900, easing = EaseInOutCubic)) }
 
     val drift by rememberInfiniteTransition(label = "wave-drift")
@@ -195,18 +190,7 @@ fun NovaFlow(onNotify: () -> Unit) {
         stage = s
     }
 
-    fun switchTo(toSignup: Boolean) {
-        if (stage != 5 || intro.value < .95f || signup == toSignup) return
-        focus.clearFocus()
-        signup = toSignup
-        scope.launch { mode.animateTo(if (toSignup) 1f else 0f, tween(800, easing = EaseInOutCubic)) }
-    }
-
-    BackHandler(enabled = stage in 1..4 || signup) {
-        if (signup) switchTo(false) else goTo(stage - 1)
-    }
-
-    fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    BackHandler(enabled = stage in 1..4) { goTo(stage - 1) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -215,7 +199,7 @@ fun NovaFlow(onNotify: () -> Unit) {
 
         val t = intro.value
         val p = pos.value
-        val m = mode.value
+        val m = 0f
         val top = headerBottom(t, p, m, hPx)
 
         // 1) waves
@@ -287,49 +271,20 @@ fun NovaFlow(onNotify: () -> Unit) {
             )
         }
 
-        // 5) back arrow (sign up only)
-        Surface(
-            onClick = { switchTo(false) },
-            enabled = m > .5f,
-            shape = CircleShape,
-            color = Color.White.copy(alpha = .10f),
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(start = 16.dp, top = 8.dp)
-                .graphicsLayer { alpha = m },
-        ) {
-            Icon(Icons.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.padding(12.dp).size(20.dp))
-        }
-
-        // 6) login / sign-up title sits in the header; other stages have their title in the card
+        // 5) Google sign-in title sits in the header after onboarding.
         AnimatedVisibility(
             visible = stage == 5,
             enter = fadeIn(tween(500, delayMillis = 350)),
             exit = fadeOut(tween(150)),
         ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .layout { meas, c ->
-                        val pl = meas.measure(c.copy(minHeight = 0))
-                        val y = top - pl.height - 38.dp.toPx()
-                        layout(c.maxWidth, c.maxHeight) { pl.place(0, y.roundToInt()) }
-                    }
-                    .padding(horizontal = 24.dp),
-            ) {
-                AnimatedContent(
-                    targetState = signup,
-                    contentAlignment = Alignment.BottomStart,
-                    transitionSpec = {
-                        (fadeIn(tween(450)) + slideInVertically(tween(450)) { it / 4 }) togetherWith
-                            (fadeOut(tween(250)) + slideOutVertically(tween(250)) { -it / 6 })
-                    },
-                    label = "auth-title",
-                ) { s -> AuthTitle(s) }
-            }
+            Box(Modifier.fillMaxWidth().layout { meas, c ->
+                val pl = meas.measure(c.copy(minHeight = 0))
+                val y = top - pl.height - 38.dp.toPx()
+                layout(c.maxWidth, c.maxHeight) { pl.place(0, y.roundToInt()) }
+            }.padding(horizontal = 24.dp)) { AuthTitle() }
         }
 
-        // 7) card with wavy top edge + per-stage content
+        // 6) card with wavy top edge + per-stage content
         Box(
             Modifier
                 .fillMaxSize()
@@ -364,20 +319,10 @@ fun NovaFlow(onNotify: () -> Unit) {
                             0 -> WelcomeCard { goTo(1) }
                             in 1..3 -> OnboardCard(s - 1) { goTo(if (s == 3) 4 else s + 1) }
                             4 -> PermissionCard(
-                                onEnable = { onNotify(); goTo(5) },
-                                onSkip = { goTo(5) },
+                                onEnable = { onNotify(); onOnboardingComplete(); goTo(5) },
+                                onSkip = { onOnboardingComplete(); goTo(5) },
                             )
-                            else -> AnimatedContent(
-                                targetState = signup,
-                                transitionSpec = { fadeIn(tween(450)) togetherWith fadeOut(tween(200)) },
-                                label = "auth-form",
-                            ) { su ->
-                                if (su) {
-                                    SignupForm(onLogin = { switchTo(false) }, onSubmit = { toast("Creating account...") })
-                                } else {
-                                    LoginForm(onSignup = { switchTo(true) }, onSubmit = { toast("Logging in...") })
-                                }
-                            }
+                            else -> GoogleSignInCard(onGoogleSignIn, isAuthLoading, authError)
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -699,67 +644,41 @@ private fun PermissionCard(onEnable: () -> Unit, onSkip: () -> Unit) {
 }
 
 // ---------------------------------------------------------------------------
-// card content: login / sign up
+// Google sign-in
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun AuthTitle(signup: Boolean) {
+private fun AuthTitle() {
     Column {
-        Text(
-            if (signup) "Create\nSomething\nNew" else "Welcome Back",
-            color = Color.White,
-            fontSize = 34.sp,
-            lineHeight = 40.sp,
-            fontWeight = FontWeight.Light,
-        )
-        if (!signup) {
-            Spacer(Modifier.height(6.dp))
-            Text("Pick up right where you left off.", color = Muted, fontSize = 13.sp)
-        }
+        Text("Welcome to NOVA", color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text("One secure sign-in. Your experience, ready.", color = Muted, fontSize = 13.sp)
     }
 }
 
 @Composable
-private fun LoginForm(onSignup: () -> Unit, onSubmit: () -> Unit) {
-    Column {
-        Stagger(0) { AuthField("Email", Icons.Rounded.Email, keyboardType = KeyboardType.Email) }
-        Stagger(1) { AuthField("Password", Icons.Rounded.Lock, password = true) }
-        Stagger(2) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                Text(
-                    "Forgot password?",
-                    color = Violet,
-                    fontSize = 12.sp,
-                    modifier = Modifier.clip(CircleShape).clickable { }.padding(horizontal = 6.dp, vertical = 10.dp),
-                )
+private fun GoogleSignInCard(onGoogleSignIn: suspend () -> Unit, isLoading: Boolean, error: String?) {
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth()) {
+        Stagger(0) { Text("YOUR ACCOUNT, SIMPLIFIED", color = Aqua, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold) }
+        Spacer(Modifier.height(14.dp))
+        Stagger(1) { Text("Continue with Google", color = Color.White, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold) }
+        Spacer(Modifier.height(10.dp))
+        Stagger(2) { Text("Use your Google account to securely access NOVA. Your session stays active until you choose to log out.", color = Muted, fontSize = 14.sp, lineHeight = 22.sp) }
+        Spacer(Modifier.height(28.dp))
+        Stagger(3) {
+            Surface(onClick = { scope.launch { onGoogleSignIn() } }, enabled = !isLoading, color = Color.White,
+                contentColor = Color(0xFF202124), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().height(58.dp)) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Text("G", color = Color(0xFF4285F4), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(13.dp))
+                    Text(if (isLoading) "Connecting..." else "Continue with Google", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Stagger(3) { MainButton("Log in", onSubmit) }
+        if (error != null) { Spacer(Modifier.height(14.dp)); Text(error, color = Color(0xFFFF8A80), fontSize = 12.sp, lineHeight = 18.sp) }
         Spacer(Modifier.height(22.dp))
-        Stagger(4) { OrContinue() }
-        Spacer(Modifier.height(16.dp))
-        Stagger(5) { SocialRow() }
-        Spacer(Modifier.height(18.dp))
-        Stagger(6) { SwitchLine("New here? ", "Sign up", onSignup) }
-    }
-}
-
-@Composable
-private fun SignupForm(onLogin: () -> Unit, onSubmit: () -> Unit) {
-    Column {
-        Stagger(0) { AuthField("Full name", Icons.Rounded.Person) }
-        Stagger(1) { AuthField("Email", Icons.Rounded.Email, keyboardType = KeyboardType.Email) }
-        Stagger(2) { AuthField("Password", Icons.Rounded.Lock, password = true) }
-        Stagger(3) { AuthField("Confirm password", Icons.Rounded.VerifiedUser, password = true) }
-        Spacer(Modifier.height(22.dp))
-        Stagger(4) { MainButton("Create account", onSubmit) }
-        Spacer(Modifier.height(22.dp))
-        Stagger(5) { OrContinue() }
-        Spacer(Modifier.height(16.dp))
-        Stagger(6) { SocialRow() }
-        Spacer(Modifier.height(18.dp))
-        Stagger(7) { SwitchLine("Already have an account? ", "Log in", onLogin) }
+        Stagger(4) { Text("Google sign-in is protected by Firebase Authentication.", color = Muted.copy(alpha = .75f), fontSize = 11.sp, lineHeight = 17.sp) }
     }
 }
 
@@ -778,96 +697,3 @@ private fun Stagger(index: Int, content: @Composable () -> Unit) {
     ) { content() }
 }
 
-@Composable
-private fun AuthField(
-    label: String,
-    icon: ImageVector,
-    password: Boolean = false,
-    keyboardType: KeyboardType = KeyboardType.Text,
-) {
-    var value by remember { mutableStateOf("") }
-    var hidden by remember { mutableStateOf(true) }
-
-    val trailing: (@Composable () -> Unit)? = if (password) {
-        {
-            IconButton(onClick = { hidden = !hidden }) {
-                Icon(
-                    if (hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = if (hidden) "Show password" else "Hide password",
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    } else null
-
-    TextField(
-        value = value,
-        onValueChange = { value = it },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        label = { Text(label, fontSize = 13.sp) },
-        leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
-        trailingIcon = trailing,
-        visualTransformation = if (password && hidden) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = Color.Transparent,
-            unfocusedContainerColor = Color.Transparent,
-            focusedIndicatorColor = Violet,
-            unfocusedIndicatorColor = Color.White.copy(alpha = .14f),
-            cursorColor = Violet,
-            focusedTextColor = Color.White,
-            unfocusedTextColor = Color.White,
-            focusedLabelColor = Violet,
-            unfocusedLabelColor = Muted,
-            focusedLeadingIconColor = Violet,
-            unfocusedLeadingIconColor = Violet.copy(alpha = .8f),
-            focusedTrailingIconColor = Muted,
-            unfocusedTrailingIconColor = Muted,
-        ),
-    )
-}
-
-@Composable
-private fun OrContinue() {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Text("or continue with", color = Muted.copy(alpha = .8f), fontSize = 11.sp, letterSpacing = 1.sp)
-    }
-}
-
-// Monograms keep the project asset-free. Swap them for real brand icons (res/drawable) when ready.
-private val socials = listOf("G", "f", "A", "D", "T")
-
-@Composable
-private fun SocialRow() {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        socials.forEach { s ->
-            val shape = RoundedCornerShape(14.dp)
-            Box(
-                Modifier
-                    .size(width = 56.dp, height = 46.dp)
-                    .clip(shape)
-                    .background(Color.White.copy(alpha = .06f))
-                    .border(1.dp, Color.White.copy(alpha = .12f), shape)
-                    .clickable { },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(s, color = Aqua, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SwitchLine(text: String, action: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Text(text, color = Muted, fontSize = 12.sp)
-        Text(
-            action,
-            color = Violet,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.clip(CircleShape).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 10.dp),
-        )
-    }
-}

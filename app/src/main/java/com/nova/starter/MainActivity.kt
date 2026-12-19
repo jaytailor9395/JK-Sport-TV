@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.Context
 import android.provider.Settings
 import android.widget.Toast
 import android.os.Build
@@ -42,6 +43,21 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -61,70 +77,108 @@ internal val Aqua = Color(0xFFFFE3A3)
 internal val Muted = Color(0xFFB8AE9C)
 private const val NOTIFICATION_CHANNEL_ID = "nova_updates"
 
+private val Context.dataStore by preferencesDataStore(name = "nova_preferences")
+private val ONBOARDING_COMPLETE = booleanPreferencesKey("onboarding_complete")
+
 class MainActivity : ComponentActivity() {
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            postEnabledNotification()
-        } else {
-            Toast.makeText(this, "Notifications are still off. You can enable them in Android Settings.", Toast.LENGTH_LONG).show()
-        }
+        if (granted) postEnabledNotification()
+        else Toast.makeText(this, "Notifications are still off. You can enable them in Android Settings.", Toast.LENGTH_LONG).show()
     }
-
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                NOTIFICATION_CHANNEL_ID,
-                "Important updates",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply { description = "Helpful updates from NOVA" }
+            val channel = NotificationChannel(NOTIFICATION_CHANNEL_ID, "Important updates", NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "Helpful updates from NOVA" }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
-
     private fun postEnabledNotification() {
         if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
-            val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            startActivity(settingsIntent)
-            return
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)); return
         }
         try {
             val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("NOVA notifications enabled")
+                .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("NOVA notifications enabled")
                 .setContentText("You're all set. Important updates can reach you here.")
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setAutoCancel(true)
-                .build()
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT).setAutoCancel(true).build()
             NotificationManagerCompat.from(this).notify(1001, notification)
             Toast.makeText(this, "Notifications enabled", Toast.LENGTH_SHORT).show()
-        } catch (_: SecurityException) {
-            Toast.makeText(this, "Please allow notifications in Android Settings.", Toast.LENGTH_LONG).show()
-        }
+        } catch (_: SecurityException) { Toast.makeText(this, "Please allow notifications in Android Settings.", Toast.LENGTH_LONG).show() }
+    }
+    private suspend fun signInWithGoogle() {
+        val option = GetGoogleIdOption.Builder().setFilterByAuthorizedAccounts(false)
+            .setServerClientId(getString(R.string.default_web_client_id)).setAutoSelectEnabled(false).build()
+        val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+        val credential = CredentialManager.create(this).getCredential(this, request).credential
+        if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val token = GoogleIdTokenCredential.createFrom(credential.data)
+            FirebaseAuth.getInstance().signInWithCredential(GoogleAuthProvider.getCredential(token.idToken, null)).await()
+        } else throw IllegalStateException("Google did not return a valid sign-in credential.")
     }
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
-        super.onCreate(savedInstanceState)
+        installSplashScreen(); super.onCreate(savedInstanceState); FirebaseApp.initializeApp(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = android.graphics.Color.rgb(5,7,11)
-        window.navigationBarColor = android.graphics.Color.rgb(8,11,22)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
+        window.statusBarColor = android.graphics.Color.rgb(5,7,11); window.navigationBarColor = android.graphics.Color.rgb(8,11,22)
+        WindowInsetsControllerCompat(window, window.decorView).apply { isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false }
         createNotificationChannel()
         setContent {
-            MaterialTheme {
-                Experience(onNotify = {
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        postEnabledNotification()
-                    }
-                })
+            val auth = remember { FirebaseAuth.getInstance() }
+            var currentUser by remember { mutableStateOf(auth.currentUser) }
+            DisposableEffect(auth) {
+                val listener = FirebaseAuth.AuthStateListener { currentUser = it.currentUser }
+                auth.addAuthStateListener(listener); onDispose { auth.removeAuthStateListener(listener) }
             }
+            val onboarding by remember { dataStore.data.map { it[ONBOARDING_COMPLETE] ?: false } }.collectAsState(initial = null)
+            val appScope = rememberCoroutineScope()
+            var loading by remember { mutableStateOf(false) }
+            var error by remember { mutableStateOf<String?>(null) }
+            MaterialTheme {
+                if (onboarding == null) Box(Modifier.fillMaxSize().background(Ink))
+                else Experience(
+                    onNotify = {
+                        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) else postEnabledNotification()
+                    },
+                    initialStage = if (onboarding == true) 5 else 0,
+                    onOnboardingComplete = { appScope.launch { dataStore.edit { it[ONBOARDING_COMPLETE] = true } } },
+                    onGoogleSignIn = {
+                        loading = true; error = null
+                        try { signInWithGoogle() }
+                        catch (e: Exception) { error = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Google sign-in could not be completed. Please try again." }
+                        finally { loading = false }
+                    },
+                    isAuthLoading = loading, authError = error, user = currentUser, onLogout = { auth.signOut() },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NovaHome(user: FirebaseUser?, onLogout: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Atmosphere()
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text("NOVA", color = Aqua, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                Spacer(Modifier.height(54.dp))
+                Text("YOUR NOVA EXPERIENCE", color = Aqua, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Text("Welcome home.", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(10.dp))
+                Text(user?.displayName?.let { "Good to see you, $it." } ?: "You're signed in and ready.", color = Muted, fontSize = 15.sp)
+                user?.email?.let { Spacer(Modifier.height(8.dp)); Text(it, color = Aqua.copy(alpha = .8f), fontSize = 13.sp) }
+                Spacer(Modifier.height(32.dp))
+                Surface(color = Color.White.copy(alpha = .06f), shape = RoundedCornerShape(22.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                        Text("Your space is ready", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Your NOVA account is connected. Your signed-in session stays active until you log out.", color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
+                    }
+                }
+            }
+            Button(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Ink)) { Text("Log out", fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -136,11 +190,13 @@ internal val slides = listOf(
     Intro("YOUR NOVA","Your screen.\nYour experience.","Stay in control of your preferences and make every visit feel yours.","◎")
 )
 
-@Composable private fun Experience(onNotify:()->Unit) {
-    Box(Modifier.fillMaxSize().background(Ink)) {
+@Composable
+private fun Experience(onNotify: () -> Unit, initialStage: Int, onOnboardingComplete: () -> Unit,
+    onGoogleSignIn: suspend () -> Unit, isAuthLoading: Boolean, authError: String?, user: FirebaseUser?, onLogout: () -> Unit) {
+    if (user != null) NovaHome(user, onLogout)
+    else Box(Modifier.fillMaxSize().background(Ink)) {
         Atmosphere()
-        // The whole first-run flow (welcome, onboarding, permission, login/sign up) lives in NovaFlow.kt
-        NovaFlow(onNotify)
+        NovaFlow(onNotify, initialStage, onOnboardingComplete, onGoogleSignIn, isAuthLoading, authError)
     }
 }
 
