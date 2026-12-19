@@ -401,3 +401,31 @@ main {
   .jk-live-indicator { animation: none !important; }
 }
 
+
+
+/* Hotstar-inspired match centre: crisp broadcast rows and clear competitor identity. */
+.jk-match-row {
+  min-height: 76px;
+  padding-top: .85rem;
+  padding-bottom: .85rem;
+  border-bottom-color: rgba(148, 163, 184, .10);
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+.dark .jk-match-row {
+  background: linear-gradient(90deg, rgba(18, 29, 41, .30), rgba(10, 17, 25, .08));
+}
+.dark .jk-match-row:hover {
+  background: linear-gradient(90deg, rgba(16, 185, 129, .10), rgba(10, 17, 25, .20));
+  border-bottom-color: rgba(52, 211, 153, .20);
+}
+.jk-match-row img {
+  filter: saturate(1.06);
+}
+.jk-match-row [aria-label="Competitor country"] {
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,.28));
+}
+@media (max-width: 420px) {
+  .jk-match-row { gap: .4rem; padding-left: .65rem; padding-right: .55rem; }
+  .jk-match-row > button:first-child { gap: .5rem; }
+  .jk-match-row > button:last-child { gap: .2rem; }
+}
