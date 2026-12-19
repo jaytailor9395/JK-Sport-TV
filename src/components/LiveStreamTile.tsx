@@ -266,7 +266,7 @@ export const LiveStreamTile: React.FC<LiveStreamTileProps> = ({
         e.preventDefault();
         onTileDropOn(slotIndex);
       }}
-      className={`apk-card-3d rounded-2xl overflow-hidden flex flex-col transition-all ${
+      className={`apk-card-3d rounded-2xl border border-slate-200/70 dark:border-white/[0.09] shadow-[0_16px_40px_rgba(2,6,23,0.16)] overflow-hidden flex flex-col transition-all hover:border-emerald-400/40 hover:shadow-[0_18px_44px_rgba(16,185,129,0.12)] ${
         isDropTarget ? 'border-emerald-500 ring-2 ring-emerald-500/60' : ''
       } ${isMasterPrimary ? 'lg:col-span-2 ring-1 ring-emerald-500/35' : ''}`}
     >
