@@ -177,36 +177,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun NovaHome(user: FirebaseUser?, onLogout: () -> Unit) {
-    var selectedMatch by remember { mutableStateOf<NovaMatch?>(null) }
-
-    SharedTransitionLayout {
-        AnimatedContent(
-            targetState = selectedMatch,
-            transitionSpec = {
-                (fadeIn(tween(260)) + scaleIn(initialScale = .96f, animationSpec = tween(420))) togetherWith
-                    fadeOut(tween(180))
-            },
-            label = "nova-home-player"
-        ) { match ->
-            if (match == null) {
-                NovaHomeFeed(
-                    user = user,
-                    onLogout = onLogout,
-                    onMatchClick = { selectedMatch = it },
-                    playerTransition = this
-                )
-            } else {
-                NovaPlayerSurface(
-                    match = match,
-                    onBack = { selectedMatch = null },
-                    playerTransition = this
-                )
-            }
-        }
-    }
+    NovaSportsHome(user = user, onLogout = onLogout)
 }
 
 private data class NovaMatch(
