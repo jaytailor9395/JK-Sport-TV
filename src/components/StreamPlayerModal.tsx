@@ -525,7 +525,7 @@ export const StreamPlayerModal: React.FC<StreamPlayerModalProps> = ({
         className={
           minimized
             ? 'w-full apk-dock-3d rounded-2xl overflow-hidden flex items-center gap-3 p-2'
-            : 'w-full lg:max-w-4xl h-[min(95dvh,900px)] max-h-[100dvh] apk-card-3d rounded-t-3xl lg:rounded-2xl overflow-hidden flex flex-col'
+            : 'w-full lg:max-w-5xl h-[min(95dvh,940px)] max-h-[100dvh] apk-card-3d border border-white/[0.1] rounded-t-3xl lg:rounded-3xl overflow-hidden flex flex-col shadow-[0_28px_90px_rgba(0,0,0,0.48)]'
         }
       >
         {!minimized && (
