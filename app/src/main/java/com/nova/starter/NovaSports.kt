@@ -27,6 +27,9 @@ import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -62,28 +65,40 @@ private object NovaSportsRepository {
     )
 
     suspend fun load(): List<SportsEvent> = withContext(Dispatchers.IO) {
-        val all = mutableListOf<SportsEvent>()
-        val sources = listOf("Featured" to "https://livelive24.com/api/matches.json",
-            "Boxing" to "https://livelive24.com/api/boxing.json") + categoryUrls
-        sources.forEach { (sport, url) ->
-            try { all += parse(fetch(url), sport, "LiveLive24") }
-            catch (e: Exception) { Log.w("NOVA_API", "Feed failed: $url", e) }
+        // Fetch feeds concurrently so one slow provider cannot keep the whole Home Screen blank.
+        val feeds = buildList {
+            add("Featured" to "https://livelive24.com/api/matches.json")
+            add("Boxing" to "https://livelive24.com/api/boxing.json")
+            addAll(categoryUrls)
         }
-        // SportPlus IDs are queried independently; failures never block the other feed.
-        (1..10).forEach { sportId ->
-            try {
-                val json = fetch("https://api.sportplustv.live/v5/matches/index?sport_id=$sportId&lang=en&offset=3600",
-                    sportPlus = true)
-                all += parse(json, "Sport $sportId", "SportPlus")
-            } catch (e: Exception) { Log.w("NOVA_API", "SportPlus feed $sportId failed", e) }
+        val jobs = feeds.map { (sport, address) ->
+            async {
+                withTimeoutOrNull(12_000L) {
+                    runCatching { parse(fetch(address), sport, "LiveLive24") }
+                        .onFailure { Log.w("NOVA_API", "LiveLive24 feed failed: $address", it) }
+                        .getOrDefault(emptyList())
+                } ?: emptyList()
+            }
         }
-        // Cross-provider reconciliation: do not key by provider IDs because IDs differ by source.
+        val sportPlusJobs = (1..10).map { sportId ->
+            async {
+                withTimeoutOrNull(12_000L) {
+                    val address = "https://api.sportplustv.live/v5/matches/index?sport_id=$sportId&lang=en&offset=3600"
+                    runCatching { parse(fetch(address, sportPlus = true), "Sport $sportId", "SportPlus") }
+                        .onFailure { Log.w("NOVA_API", "SportPlus feed $sportId failed", it) }
+                        .getOrDefault(emptyList())
+                } ?: emptyList()
+            }
+        }
+        val all = (jobs + sportPlusJobs).awaitAll().flatten()
+        Log.i("NOVA_API", "Fetched ${all.size} raw events from ${feeds.size + sportPlusJobs.size} feeds")
         val merged = mutableListOf<SportsEvent>()
         all.sortedByDescending { completeness(it) }.forEach { incoming ->
             val matchIndex = merged.indexOfFirst { existing -> isSameEvent(existing, incoming) }
             if (matchIndex < 0) merged += incoming
             else merged[matchIndex] = mergeEvents(merged[matchIndex], incoming)
         }
+        Log.i("NOVA_API", "Showing ${merged.size} unique events after merge")
         merged.sortedWith(compareBy<SportsEvent> { it.state.ordinal }.thenBy { it.startAt })
     }
 
@@ -96,7 +111,8 @@ private object NovaSportsRepository {
         if (a.source == b.source && a.id == b.id) return true
         val aSport = normalize(a.sport)
         val bSport = normalize(b.sport)
-        if (aSport.isNotBlank() && bSport.isNotBlank() &&
+        val genericSports = setOf("", "featured", "all", "sport", "sport 1", "sport 2", "sport 3", "sport 4", "sport 5", "sport 6", "sport 7", "sport 8", "sport 9", "sport 10")
+        if (aSport !in genericSports && bSport !in genericSports &&
             aSport != bSport && !aSport.contains(bSport) && !bSport.contains(aSport)) return false
         if (a.startAt > 0L && b.startAt > 0L &&
             kotlin.math.abs(a.startAt - b.startAt) > 3 * 3600L) return false
@@ -151,42 +167,72 @@ private object NovaSportsRepository {
 
     private fun parse(raw: String, fallbackSport: String, source: String): List<SportsEvent> {
         val root = raw.trim()
+        if (root.isBlank()) return emptyList()
+        fun findArray(value: Any?): JSONArray? = when (value) {
+            is JSONArray -> value
+            is JSONObject -> {
+                val keys = listOf("matches", "data", "events", "results", "items", "fixtures", "response", "list")
+                keys.firstNotNullOfOrNull { key -> findArray(value.opt(key)) }
+            }
+            else -> null
+        }
         val array = when {
             root.startsWith("[") -> JSONArray(root)
-            root.startsWith("{") -> {
-                val obj = JSONObject(root)
-                sequenceOf("matches", "data", "events", "results", "items").mapNotNull { obj.optJSONArray(it) }.firstOrNull()
-                    ?: JSONArray()
-            }
+            root.startsWith("{") -> findArray(JSONObject(root)) ?: JSONArray()
             else -> JSONArray()
         }
         val now = System.currentTimeMillis() / 1000L
         return (0 until array.length()).mapNotNull { index ->
             val obj = array.optJSONObject(index) ?: return@mapNotNull null
-            val title = first(obj, "name", "title", "match_name", "event_name", "fixture")
+            val title = first(obj, "name", "title", "match_name", "event_name", "fixture", "match")
             if (title.isBlank()) return@mapNotNull null
-            val timestamp = obj.optLong("timestamp", obj.optLong("start_time", obj.optLong("date_time", 0L)))
-            val rawState = first(obj, "status", "state", "time", "match_status").lowercase(Locale.ROOT)
+
+            var timestamp = first(obj, "timestamp", "start_time", "startTime", "date_time", "datetime", "kickoff").toLongOrNull() ?: 0L
+            if (timestamp > 10_000_000_000L) timestamp /= 1000L
+            val rawState = first(obj, "status", "state", "time", "match_status", "matchStatus").lowercase(Locale.ROOT)
             val state = when {
-                listOf("live", "progress", "playing", "1st", "2nd", "half", "set").any { rawState.contains(it) } -> EventState.LIVE
-                listOf("finished", "complete", "full time", "ended", "result").any { rawState.contains(it) } -> EventState.COMPLETED
+                listOf("live", "progress", "playing", "1st", "2nd", "half", "set", "in play").any { rawState.contains(it) } -> EventState.LIVE
+                listOf("finished", "complete", "full time", "ended", "result", "ft").any { rawState.contains(it) } -> EventState.COMPLETED
                 timestamp > now -> EventState.UPCOMING
-                timestamp > 0L && timestamp < now - 4 * 3600 -> EventState.COMPLETED
-                else -> EventState.LIVE
+                timestamp > 0L && timestamp < now - 4 * 3600L -> EventState.COMPLETED
+                timestamp > 0L -> EventState.LIVE
+                else -> EventState.UPCOMING
             }
-            val streams = obj.optJSONArray("streams")
+
+            val category = first(obj, "sport", "sport_name", "sportName", "category_name", "category")
+            val normalizedCategory = normalize(category)
+            // In the featured feed, category is often a video quality such as HD/SD, not a sport.
+            val sport = if (normalizedCategory in setOf("hd", "sd", "fhd", "uhd", "4k", "featured", "")) {
+                inferSport(title, fallbackSport)
+            } else category
+            val streams = obj.optJSONArray("streams") ?: obj.optJSONObject("streams")?.let { JSONArray().put(it) }
+            val score = first(obj, "score", "scores", "result", "current_score")
+            val image = first(obj, "image", "thumbnail", "poster", "logo", "banner")
+            val playing = first(obj, "playing", "players", "participants", "teams")
             SportsEvent(
-                id = first(obj, "match_id", "id", "event_id").ifBlank { "${source}_${index}_${normalize(title)}" },
+                id = first(obj, "match_id", "id", "event_id", "fixture_id").ifBlank { "${source}_${index}_${normalize(title)}" },
                 title = title,
-                sport = first(obj, "sport", "sport_name", "category").ifBlank { fallbackSport },
+                sport = sport,
                 state = state,
                 startAt = timestamp,
                 source = source,
-                score = first(obj, "score", "scores", "result"),
-                image = first(obj, "image", "thumbnail", "poster"),
-                participants = first(obj, "playing", "players", "participants"),
+                score = score,
+                image = image,
+                participants = playing,
                 hasStream = (streams?.length() ?: 0) > 0
             )
+        }
+    }
+
+    private fun inferSport(title: String, fallback: String): String {
+        val t = title.lowercase(Locale.ROOT)
+        return when {
+            listOf(" vs ", " at ").any { t.contains(it) } && listOf("fc", "united", "city", "real ", "athletic", "inter", "milan", "chelsea", "arsenal", "liverpool", "bayern").any { t.contains(it) } -> "Soccer"
+            listOf("nba", "basketball", "knicks", "celtics", "lakers", "warriors", "raptors", "bulls", "heat").any { t.contains(it) } -> "Basketball"
+            listOf("cricket", "ipl", "t20", "test match").any { t.contains(it) } -> "Cricket"
+            listOf("tennis", "atp", "wta").any { t.contains(it) } -> "Tennis"
+            listOf("boxing", "ufc", "mma").any { t.contains(it) } -> "Boxing"
+            else -> fallback
         }
     }
 
