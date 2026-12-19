@@ -667,12 +667,34 @@ private fun GoogleSignInCard(onGoogleSignIn: suspend () -> Unit, isLoading: Bool
         Stagger(2) { Text("Use your Google account to securely access NOVA. Your session stays active until you choose to log out.", color = Muted, fontSize = 14.sp, lineHeight = 22.sp) }
         Spacer(Modifier.height(28.dp))
         Stagger(3) {
-            Surface(onClick = { scope.launch { onGoogleSignIn() } }, enabled = !isLoading, color = Color.White,
-                contentColor = Color(0xFF202124), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().height(58.dp)) {
-                Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Text("G", color = Color(0xFF4285F4), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(13.dp))
-                    Text(if (isLoading) "Connecting..." else "Continue with Google", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFFFFE7A8), Color(0xFFD6A64B), Color(0xFFB87924))))
+                    .border(1.dp, Color(0xFFFFE3A3).copy(alpha = .55f), RoundedCornerShape(18.dp))
+                    .clickable(enabled = !isLoading) { scope.launch { onGoogleSignIn() } },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(21.dp),
+                            color = Color(0xFF24180A),
+                            strokeWidth = 2.5.dp,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text("Signing in...", color = Color(0xFF24180A), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("G", color = Color(0xFF4285F4), fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(13.dp))
+                        Text("Continue with Google", color = Color(0xFF24180A), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
