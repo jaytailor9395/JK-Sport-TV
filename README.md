@@ -6,7 +6,9 @@ This Kotlin + Jetpack Compose project currently implements only the first six la
 3. Welcome screen
 4. Three onboarding slides
 5. Optional notification permission explanation and request
-6. Animated login / sign-up (layered gold waves, logo assemble, card rise, Log in <-> Sign up morph) in `AuthScreens.kt`
+6. Animated login / sign-up (Log in <-> Sign up morph)
+
+All six stages share one continuous layered-wave flow in `NovaFlow.kt`: waves, header emblem and card morph between stages instead of cutting.
 
 The visual direction uses a cinematic dark palette, violet/aqua lighting, layered orb artwork, ambient particles, and animated screen transitions.
 
