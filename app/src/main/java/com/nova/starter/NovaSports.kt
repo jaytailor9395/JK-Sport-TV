@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -170,6 +171,7 @@ internal fun NovaSportsHome(user: FirebaseUser?, onLogout: () -> Unit) {
     var profileOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
 
     suspend fun refresh() {
         loading = true
@@ -238,7 +240,7 @@ internal fun NovaSportsHome(user: FirebaseUser?, onLogout: () -> Unit) {
                                 selectedContainerColor = Violet, selectedLabelColor = Ink, labelColor = Muted))
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { kotlinx.coroutines.GlobalScope.launch { refresh() } }) {
+                    IconButton(onClick = { uiScope.launch { refresh() } }) {
                         Icon(Icons.Rounded.Refresh, "Refresh", tint = Aqua)
                     }
                 }
