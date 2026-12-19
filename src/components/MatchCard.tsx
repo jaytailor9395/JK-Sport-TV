@@ -19,6 +19,26 @@ interface MatchCardProps {
   compact?: boolean;
 }
 
+const COMPETITOR_FLAGS: Record<string, string> = {
+  'carlos alcaraz': '🇪🇸', 'jannik sinner': '🇮🇹', 'novak djokovic': '🇷🇸',
+  'rafael nadal': '🇪🇸', 'roger federer': '🇨🇭', 'daniil medvedev': '🇷🇺',
+  'alexander zverev': '🇩🇪', 'andrey rublev': '🇷🇺', 'taylor fritz': '🇺🇸',
+  'coco gauff': '🇺🇸', 'aryna sabalenka': '🇧🇾', 'iga swiatek': '🇵🇱',
+  'elena rybakina': '🇰🇿', 'naomi osaka': '🇯🇵', 'jessica pegula': '🇺🇸',
+  'india': '🇮🇳', 'indian': '🇮🇳', 'australia': '🇦🇺', 'australian': '🇦🇺',
+  'england': '🏴', 'pakistan': '🇵🇰', 'south africa': '🇿🇦', 'new zealand': '🇳🇿',
+  'sri lanka': '🇱🇰', 'bangladesh': '🇧🇩', 'afghanistan': '🇦🇫',
+  'west indies': '🏝️', 'ireland': '🇮🇪', 'usa': '🇺🇸', 'united states': '🇺🇸',
+  'spain': '🇪🇸', 'italy': '🇮🇹', 'france': '🇫🇷', 'germany': '🇩🇪',
+  'brazil': '🇧🇷', 'argentina': '🇦🇷', 'japan': '🇯🇵', 'china': '🇨🇳',
+};
+function getCompetitorFlag(name: string): string | null {
+  const normalized = name.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (COMPETITOR_FLAGS[normalized]) return COMPETITOR_FLAGS[normalized];
+  const match = Object.keys(COMPETITOR_FLAGS).find((key) => normalized.includes(key) || key.includes(normalized));
+  return match ? COMPETITOR_FLAGS[match] : null;
+}
+
 function formatStartTime(iso: string): string {
   if (!iso) return 'Scheduled';
   const d = new Date(iso);
@@ -134,7 +154,7 @@ export const MatchCard: React.FC<MatchCardProps> = ({
           {/* Home / Player 1 */}
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 flex items-center gap-2 flex-1">
-              <TeamBadge name={match.homeName} logoUrl={match.homeLogo} size="sm" />
+              <TeamBadge name={match.homeName} logoUrl={match.homeLogo} size="sm" />\n              {getCompetitorFlag(match.homeName) && <span className="shrink-0 text-base leading-none" aria-label="Competitor country">{getCompetitorFlag(match.homeName)}</span>}
               <span
                 className={`text-sm font-semibold truncate ${
                   match.servingTeam === 'home'
@@ -213,7 +233,7 @@ export const MatchCard: React.FC<MatchCardProps> = ({
           {/* Away / Player 2 */}
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 flex items-center gap-2 flex-1">
-              <TeamBadge name={match.awayName} logoUrl={match.awayLogo} size="sm" />
+              <TeamBadge name={match.awayName} logoUrl={match.awayLogo} size="sm" />\n              {getCompetitorFlag(match.awayName) && <span className="shrink-0 text-base leading-none" aria-label="Competitor country">{getCompetitorFlag(match.awayName)}</span>}
               <span
                 className={`text-sm font-semibold truncate ${
                   match.servingTeam === 'away'
