@@ -1466,6 +1466,76 @@ export default function App() {
               </div>
             </div>
 
+            {/* Broadcast-style dashboard hero: live count + one-tap featured match. */}
+            <motion.section
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
+              aria-label="Live sports overview"
+              className="relative isolate overflow-hidden rounded-[1.5rem] border border-emerald-400/20 bg-[#0b151b] px-5 py-5 text-white shadow-[0_22px_55px_-30px_rgba(16,185,129,0.55)] sm:px-7 sm:py-6"
+            >
+              <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-24 h-64 w-64 rounded-full bg-emerald-400/15 blur-3xl" />
+              <div aria-hidden="true" className="pointer-events-none absolute bottom-[-7rem] right-[28%] h-48 w-48 rounded-full bg-cyan-400/10 blur-3xl" />
+              <div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+                <div className="max-w-xl">
+                  <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-rose-400/25 bg-rose-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-rose-200">
+                    <span className="jk-live-indicator h-2 w-2 rounded-full bg-rose-400" />
+                    Matchday control centre
+                  </div>
+                  <h2 className="font-display text-3xl font-bold leading-none tracking-wide sm:text-4xl">
+                    Every match. <span className="text-emerald-300">One screen.</span>
+                  </h2>
+                  <p className="mt-2 max-w-lg text-xs leading-relaxed text-slate-300 sm:text-sm">
+                    Follow live action, jump into a stream, and keep your favourites close.
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                    <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3.5 py-2">
+                      <div className="font-mono text-2xl font-bold tabular-nums text-emerald-300">{totalLiveVisible}</div>
+                      <div className="text-[9px] font-semibold uppercase tracking-widest text-slate-400">Live now</div>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3.5 py-2">
+                      <div className="font-mono text-2xl font-bold tabular-nums text-white">{visibleSports.length}</div>
+                      <div className="text-[9px] font-semibold uppercase tracking-widest text-slate-400">Sports active</div>
+                    </div>
+                  </div>
+                </div>
+                <div className="relative w-full rounded-2xl border border-white/10 bg-black/20 p-4 sm:max-w-[340px]">
+                  {allCategoryLiveMatches[0] ? (
+                    <>
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-300">Featured live match</span>
+                        <span className="rounded-full bg-rose-500/15 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-rose-300">● Live</span>
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{allCategoryLiveMatches[0].sportLabel} · {allCategoryLiveMatches[0].tournament}</div>
+                      <div className="mt-1 line-clamp-2 text-base font-bold leading-snug text-white">{allCategoryLiveMatches[0].title}</div>
+                      <div className="mt-3 flex items-center justify-between gap-3">
+                        <div className="font-mono text-xl font-bold tabular-nums text-emerald-200">
+                          {allCategoryLiveMatches[0].homeScore} : {allCategoryLiveMatches[0].awayScore}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openMatchPlayer(allCategoryLiveMatches[0])}
+                          className="apk-btn-emerald-3d inline-flex min-h-10 items-center gap-2 rounded-xl px-4 text-xs font-bold text-slate-950"
+                        >
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          Watch live
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex min-h-[142px] flex-col justify-center">
+                      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-300">Your match centre</div>
+                      <div className="mt-2 text-base font-bold text-white">No live match at this moment</div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-400">Browse today's schedule or explore the Live TV channels.</p>
+                      <button type="button" onClick={() => setScheduleFilter('today')} className="mt-3 inline-flex min-h-9 w-fit items-center gap-2 rounded-lg border border-white/15 px-3 text-xs font-bold text-emerald-200">
+                        View today's matches
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.section>
+
             {/* Enabled Sports Switcher Tabs */}
             {visibleSports.length > 1 && (
               <div
