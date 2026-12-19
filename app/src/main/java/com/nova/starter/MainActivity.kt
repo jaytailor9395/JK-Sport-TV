@@ -53,10 +53,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Ink = Color(0xFF080B16)
-private val Violet = Color(0xFF806BFF)
-private val Aqua = Color(0xFF5CE1E6)
-private val Muted = Color(0xFF9CA6C4)
+private val Ink = Color(0xFF05070B)
+private val Violet = Color(0xFFD6A64B)
+private val Aqua = Color(0xFFFFE3A3)
+private val Muted = Color(0xFFB8AE9C)
 private const val NOTIFICATION_CHANNEL_ID = "nova_updates"
 
 class MainActivity : ComponentActivity() {
@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = android.graphics.Color.rgb(8,11,22)
+        window.statusBarColor = android.graphics.Color.rgb(5,7,11)
         window.navigationBarColor = android.graphics.Color.rgb(8,11,22)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -196,11 +196,11 @@ private val slides = listOf(
             }
         }
         Canvas(Modifier.size(184.dp)) {
-            drawCircle(Brush.radialGradient(listOf(Color(0xFFF0EDFF),Color(0xFF9B8DFF),Color(0xFF5143A4),Color(0xFF171B38))))
+            drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF1D0),Color(0xFFE0AD55),Color(0xFF8C5A1B),Color(0xFF24180A))))
             drawCircle(Brush.linearGradient(listOf(Color.White.copy(alpha=.72f),Color.Transparent)),radius=size.minDimension*.42f,center=androidx.compose.ui.geometry.Offset(size.width*.32f,size.height*.23f),style=androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
             drawCircle(Color.White.copy(alpha=.20f),radius=size.minDimension*.49f,style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
         }
-        Text("N",color=Color.White,fontSize=66.sp,fontWeight=FontWeight.Light)
+        Text("N",color=Color(0xFFFFF1D0),fontSize=66.sp,fontWeight=FontWeight.Light)
         Box(Modifier.align(Alignment.TopEnd).offset(x=(-17).dp,y=32.dp).size(13.dp).background(Aqua,CircleShape))
         Box(Modifier.align(Alignment.BottomStart).offset(x=18.dp,y=(-31).dp).size(9.dp).background(Color.White,CircleShape))
     }
@@ -211,8 +211,8 @@ private val slides = listOf(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=28.dp).pointerInput(Unit){detectDragGestures{c,d->c.consume();drag=(drag+d.x/25f).coerceIn(-10f,10f)}},horizontalAlignment=Alignment.CenterHorizontally) {
         Spacer(Modifier.height(12.dp))
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
-            Text("N O V A",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold,letterSpacing=5.sp)
-            Text("A NEW KIND OF EXPERIENCE",color=Muted,fontSize=9.sp,letterSpacing=2.5.sp)
+            Text("N O V A",color=Color(0xFFFFE6B0),fontSize=19.sp,fontWeight=FontWeight.Bold,letterSpacing=6.sp)
+            Text("PREMIUM SPORTS & ENTERTAINMENT",color=Muted,fontSize=9.sp,letterSpacing=2.2.sp)
         }
         Spacer(Modifier.height(20.dp))
         Orb()
@@ -225,7 +225,7 @@ private val slides = listOf(
         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
             MainButton("Get started",start)
             Spacer(Modifier.height(24.dp))
-            Text("DESIGNED TO FEEL DIFFERENT",color=Muted.copy(alpha=.7f),fontSize=9.sp,letterSpacing=2.sp)
+            Text("YOUR FRONT ROW STARTS HERE",color=Muted.copy(alpha=.7f),fontSize=9.sp,letterSpacing=2.sp)
             Spacer(Modifier.height(18.dp))
         }
     }
@@ -245,7 +245,7 @@ private val slides = listOf(
         val floatY by motion.animateFloat(-8f,8f,infiniteRepeatable(tween(2400,easing=FastOutSlowInEasing),RepeatMode.Reverse),label="float")
         Box(Modifier.size(220.dp),contentAlignment=Alignment.Center) {
             Box(Modifier.size(218.dp).background(Brush.radialGradient(listOf(Violet.copy(alpha=.22f),Color.Transparent)),CircleShape))
-            Box(Modifier.size(176.dp).offset(y=floatY.dp).graphicsLayer { rotationZ=tilt; shadowElevation=28f; cameraDistance=18f }.background(Brush.linearGradient(listOf(Color(0xFFB9B0FF),Color(0xFF6959D6),Color(0xFF211B55))),RoundedCornerShape(48.dp)))
+            Box(Modifier.size(176.dp).offset(y=floatY.dp).graphicsLayer { rotationZ=tilt; shadowElevation=28f; cameraDistance=18f }.background(Brush.linearGradient(listOf(Color(0xFFFFE4A6),Color(0xFFB77A28),Color(0xFF39230B))),RoundedCornerShape(48.dp)))
             Text(item.mark,color=Color.White,fontSize=88.sp,fontWeight=FontWeight.ExtraLight,modifier=Modifier.offset(y=floatY.dp).graphicsLayer { rotationZ=tilt*.45f })
             Canvas(Modifier.size(210.dp)) {
                 rotate(tilt*3f) {
@@ -283,7 +283,7 @@ private val slides = listOf(
                 }
             }
             Box(Modifier.size(190.dp).graphicsLayer { scaleX=permissionPulse; scaleY=permissionPulse }.background(Violet.copy(alpha=.12f),CircleShape))
-            Box(Modifier.size(140.dp).graphicsLayer { rotationZ=permissionSpin*.035f; scaleX=permissionPulse; scaleY=permissionPulse }.background(Brush.linearGradient(listOf(Color(0xFF9F92FF),Color(0xFF28205F))),RoundedCornerShape(42.dp)),contentAlignment=Alignment.Center) {
+            Box(Modifier.size(140.dp).graphicsLayer { rotationZ=permissionSpin*.035f; scaleX=permissionPulse; scaleY=permissionPulse }.background(Brush.linearGradient(listOf(Color(0xFFFFD987),Color(0xFF4A2E0B))),RoundedCornerShape(42.dp)),contentAlignment=Alignment.Center) {
                 Icon(Icons.Rounded.Security,null,tint=Color.White,modifier=Modifier.size(76.dp))
             }
         }
@@ -312,7 +312,7 @@ private val slides = listOf(
 }
 
 @Composable private fun MainButton(label:String,action:()->Unit) {
-    Button(onClick=action,modifier=Modifier.fillMaxWidth().height(58.dp),shape=RoundedCornerShape(19.dp),colors=ButtonDefaults.buttonColors(containerColor=Violet,contentColor=Color.White),elevation=ButtonDefaults.buttonElevation(defaultElevation=8.dp,pressedElevation=1.dp)) {
+    Button(onClick=action,modifier=Modifier.fillMaxWidth().height(58.dp),shape=RoundedCornerShape(19.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD6A64B),contentColor=Color(0xFF171006)),elevation=ButtonDefaults.buttonElevation(defaultElevation=8.dp,pressedElevation=1.dp)) {
         Text(label,fontSize=15.sp,fontWeight=FontWeight.SemiBold); Spacer(Modifier.width(10.dp)); Icon(Icons.Rounded.ArrowForward,null,modifier=Modifier.size(18.dp))
     }
 }
