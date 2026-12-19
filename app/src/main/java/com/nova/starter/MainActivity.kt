@@ -129,9 +129,9 @@ class MainActivity : ComponentActivity() {
 
 private data class Intro(val tag:String,val title:String,val body:String,val mark:String)
 private val slides = listOf(
-    Intro("A FRESH START","A clearer way\nto get things done.","A thoughtfully designed space that keeps your everyday experience simple and beautiful.","✦"),
-    Intro("MADE TO FLOW","Everything feels\nnaturally connected.","Enjoy fluid movement, delightful details and an interface that responds to your touch.","◈"),
-    Intro("YOUR SPACE","Built around\nyou and your choices.","You stay in control. Choose what to enable, and change your preferences whenever you like.","◎")
+    Intro("WELCOME TO NOVA","Every match.\nEvery moment.","Your premium destination for live sports, entertainment and unforgettable moments.","✦"),
+    Intro("LIVE THE ACTION","Feel closer\nto every game.","Discover live action with a refined viewing experience designed around you.","◈"),
+    Intro("YOUR NOVA","Your screen.\nYour experience.","Stay in control of your preferences and make every visit feel yours.","◎")
 )
 
 @Composable private fun Experience(onNotify:()->Unit) {
@@ -218,9 +218,9 @@ private val slides = listOf(
         Orb()
         Spacer(Modifier.height(16.dp))
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
-            Text("Welcome to\nyour next chapter.",color=Color.White,fontSize=34.sp,lineHeight=41.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
+            Text("Every moment.\nBigger with NOVA.",color=Color.White,fontSize=34.sp,lineHeight=41.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
             Spacer(Modifier.height(14.dp))
-            Text("A fresh space. Thoughtful details.\nMade to move with you.",color=Muted,fontSize=14.sp,lineHeight=22.sp,textAlign=TextAlign.Center)
+            Text("Live sports. Premium entertainment.\nOne cinematic experience.",color=Muted,fontSize=14.sp,lineHeight=22.sp,textAlign=TextAlign.Center)
         }
         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
             MainButton("Get started",start)
