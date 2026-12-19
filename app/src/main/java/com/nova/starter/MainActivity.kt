@@ -2,14 +2,22 @@ package com.nova.starter
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,20 +54,70 @@ private val Ink = Color(0xFF080B16)
 private val Violet = Color(0xFF806BFF)
 private val Aqua = Color(0xFF5CE1E6)
 private val Muted = Color(0xFF9CA6C4)
+private const val NOTIFICATION_CHANNEL_ID = "nova_updates"
 
 class MainActivity : ComponentActivity() {
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            postEnabledNotification()
+        } else {
+            Toast.makeText(this, "Notifications are still off. You can enable them in Android Settings.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                "Important updates",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply { description = "Helpful updates from NOVA" }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun postEnabledNotification() {
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            startActivity(settingsIntent)
+            return
+        }
+        try {
+            val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("NOVA notifications enabled")
+                .setContentText("You're all set. Important updates can reach you here.")
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .build()
+            NotificationManagerCompat.from(this).notify(1001, notification)
+            Toast.makeText(this, "Notifications enabled", Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, "Please allow notifications in Android Settings.", Toast.LENGTH_LONG).show()
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.rgb(8,11,22)
         window.navigationBarColor = android.graphics.Color.rgb(8,11,22)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        createNotificationChannel()
         setContent {
             MaterialTheme {
                 Experience(onNotify = {
-                    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
                         askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        postEnabledNotification()
+                    }
                 })
             }
         }
@@ -77,6 +135,7 @@ private val slides = listOf(
     var stage by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize().background(Ink)) {
         Atmosphere()
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         AnimatedContent(stage, transitionSpec = {
             (fadeIn(tween(380))+slideInHorizontally(tween(380)){it/9}) togetherWith
                 (fadeOut(tween(240))+slideOutHorizontally(tween(240)) {-it/12})
@@ -86,6 +145,7 @@ private val slides = listOf(
                 in 1..3 -> Onboarding(s-1, back={stage=s-1}, next={stage=if(s==3)4 else s+1}, skip={stage=4})
                 else -> Permissions(onNotify=onNotify, finish={stage=4})
             }
+        }
         }
     }
 }
