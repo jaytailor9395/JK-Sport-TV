@@ -280,3 +280,124 @@
 @media (prefers-reduced-motion: reduce) {
   .jk-welcome-particles .jk-particle { animation: none !important; }
 }
+
+/* JK SPORT TV — premium broadcast interface refinement */
+:root {
+  color-scheme: light;
+  --jk-accent: #18d69a;
+  --jk-accent-strong: #08a878;
+  --jk-ink: #0b1118;
+  --jk-panel: #121c27;
+}
+html.dark { color-scheme: dark; }
+
+body {
+  background: #f2f5f7;
+}
+.dark body {
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(16, 185, 129, 0.10), transparent 34rem),
+    radial-gradient(ellipse at 88% 18%, rgba(14, 116, 144, 0.08), transparent 30rem),
+    #080d13;
+}
+
+/* Replace the toy-like bevels with crisp broadcast-grade surfaces. */
+.apk-card-3d {
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  border-bottom-width: 1px;
+  border-radius: 1.15rem;
+  box-shadow: 0 8px 26px -18px rgba(15, 23, 42, 0.28), 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+.dark .apk-card-3d {
+  background: linear-gradient(145deg, rgba(22, 32, 44, 0.96), rgba(13, 20, 29, 0.98));
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  border-bottom-width: 1px;
+  box-shadow: 0 14px 36px -24px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255,255,255,.035);
+}
+@media (hover: hover) {
+  .apk-card-3d:hover {
+    transform: translateY(-2px);
+    border-color: rgba(16, 185, 129, 0.28);
+    box-shadow: 0 16px 34px -22px rgba(16, 185, 129, 0.28), 0 5px 14px -10px rgba(0,0,0,.2);
+  }
+}
+.apk-btn-3d {
+  border-radius: .85rem;
+  border-bottom-width: 1px;
+  transition: transform 150ms ease, background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+.dark .apk-btn-3d {
+  border-bottom-width: 1px;
+  border-color: rgba(148, 163, 184, 0.17);
+  background: linear-gradient(180deg, #202c39, #17212c);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.055), 0 3px 10px rgba(0,0,0,.16);
+}
+.apk-btn-emerald-3d {
+  border-radius: .85rem;
+  border-bottom-width: 1px;
+  box-shadow: 0 5px 18px -7px rgba(16, 185, 129, .48), inset 0 1px 0 rgba(255,255,255,.35);
+}
+.apk-well-3d {
+  border-radius: 1rem;
+}
+.dark .apk-well-3d {
+  background: rgba(5, 11, 17, .76);
+  border-color: rgba(148, 163, 184, .12);
+}
+.apk-bar-3d {
+  backdrop-filter: blur(20px) saturate(150%);
+}
+.dark .apk-bar-3d {
+  background: rgba(10, 16, 23, .88);
+  border-color: rgba(148, 163, 184, .12);
+  box-shadow: 0 10px 30px -22px rgba(0,0,0,.9);
+}
+
+/* Better touch targets, keyboard focus and small-screen rhythm. */
+button, a, input, select, textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--jk-accent);
+  outline-offset: 3px;
+}
+main {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100,116,139,.28) transparent;
+}
+@media (max-width: 640px) {
+  main {
+    padding-left: 1rem;
+    padding-right: 1rem;
+    padding-top: 1rem;
+  }
+  .apk-card-3d {
+    border-radius: 1rem;
+  }
+  .apk-mobile-safe-top {
+    padding-top: max(env(safe-area-inset-top, 0px), 0px);
+  }
+}
+@media (min-width: 1024px) {
+  main {
+    padding-top: 1.65rem;
+  }
+}
+
+/* Subtle live-state signal, without distracting from scores or streams. */
+@keyframes jk-live-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(248, 66, 78, .22); }
+  50% { box-shadow: 0 0 0 5px rgba(248, 66, 78, 0); }
+}
+[aria-label*="Live"], .jk-live-indicator {
+  --jk-live-glow: rgba(248, 66, 78, .2);
+}
+.jk-live-indicator {
+  animation: jk-live-pulse 2.2s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jk-live-indicator { animation: none !important; }
+}
+
