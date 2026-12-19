@@ -77,15 +77,59 @@ private object NovaSportsRepository {
                 all += parse(json, "Sport $sportId", "SportPlus")
             } catch (e: Exception) { Log.w("NOVA_API", "SportPlus feed $sportId failed", e) }
         }
-        val unique = linkedMapOf<String, SportsEvent>()
-        all.forEach { event ->
-            val key = normalize(event.title) + "|" + normalize(event.sport) + "|" +
-                (event.startAt / 900L).toString()
-            val old = unique[key]
-            if (old == null || (!old.hasStream && event.hasStream) ||
-                (old.image.isBlank() && event.image.isNotBlank())) unique[key] = event
+        // Cross-provider reconciliation: do not key by provider IDs because IDs differ by source.
+        val merged = mutableListOf<SportsEvent>()
+        all.sortedByDescending { completeness(it) }.forEach { incoming ->
+            val matchIndex = merged.indexOfFirst { existing -> isSameEvent(existing, incoming) }
+            if (matchIndex < 0) merged += incoming
+            else merged[matchIndex] = mergeEvents(merged[matchIndex], incoming)
         }
-        unique.values.sortedWith(compareBy<SportsEvent> { it.state.ordinal }.thenBy { it.startAt })
+        merged.sortedWith(compareBy<SportsEvent> { it.state.ordinal }.thenBy { it.startAt })
+    }
+
+    private fun completeness(e: SportsEvent): Int =
+        (if (e.score.isNotBlank()) 2 else 0) + (if (e.image.isNotBlank()) 2 else 0) +
+            (if (e.participants.isNotBlank()) 2 else 0) + (if (e.hasStream) 1 else 0) +
+            (if (e.startAt > 0L) 1 else 0)
+
+    private fun isSameEvent(a: SportsEvent, b: SportsEvent): Boolean {
+        if (a.source == b.source && a.id == b.id) return true
+        val aSport = normalize(a.sport)
+        val bSport = normalize(b.sport)
+        if (aSport.isNotBlank() && bSport.isNotBlank() &&
+            aSport != bSport && !aSport.contains(bSport) && !bSport.contains(aSport)) return false
+        if (a.startAt > 0L && b.startAt > 0L &&
+            kotlin.math.abs(a.startAt - b.startAt) > 3 * 3600L) return false
+        val aTitle = normalize(a.title)
+        val bTitle = normalize(b.title)
+        if (aTitle == bTitle) return true
+        val aTokens = aTitle.split(" ").filter { it.length > 1 }.toSet()
+        val bTokens = bTitle.split(" ").filter { it.length > 1 }.toSet()
+        if (aTokens.isEmpty() || bTokens.isEmpty()) return false
+        val overlap = aTokens.intersect(bTokens).size.toFloat() / aTokens.union(bTokens).size
+        return overlap >= 0.78f
+    }
+
+    private fun mergeEvents(a: SportsEvent, b: SportsEvent): SportsEvent {
+        val preferred = if (completeness(b) > completeness(a)) b else a
+        val secondary = if (preferred === a) b else a
+        val state = when {
+            a.state == EventState.LIVE || b.state == EventState.LIVE -> EventState.LIVE
+            a.state == EventState.UPCOMING || b.state == EventState.UPCOMING -> EventState.UPCOMING
+            else -> EventState.COMPLETED
+        }
+        return preferred.copy(
+            id = preferred.id,
+            title = preferred.title.ifBlank { secondary.title },
+            sport = preferred.sport.ifBlank { secondary.sport },
+            state = state,
+            startAt = if (preferred.startAt > 0L) preferred.startAt else secondary.startAt,
+            source = listOf(a.source, b.source).distinct().joinToString(" + "),
+            score = preferred.score.ifBlank { secondary.score },
+            image = preferred.image.ifBlank { secondary.image },
+            participants = preferred.participants.ifBlank { secondary.participants },
+            hasStream = a.hasStream || b.hasStream
+        )
     }
 
     private fun fetch(address: String, sportPlus: Boolean = false): String {
@@ -266,7 +310,7 @@ internal fun NovaSportsHome(user: FirebaseUser?, onLogout: () -> Unit) {
                         Text("No ${selectedState.name.lowercase()} events found for this sport.", color = Muted)
                     }
                     else -> LazyColumn(contentPadding = PaddingValues(bottom = 30.dp)) {
-                        items(visible, key = { it.id + it.source }) { event ->
+                        items(visible, key = { it.id }) { event ->
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
                                 .clip(RoundedCornerShape(20.dp)).background(Color(0xFF111923))
                                 .clickable { selectedEvent = event }.padding(17.dp)) {
