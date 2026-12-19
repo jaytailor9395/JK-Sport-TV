@@ -8,7 +8,7 @@ on:
         required: false
         default: 'https://ais-pre-vaypg2xzoarygxs3ttq5fo-895537068250.asia-east1.run.app'
   push:
-    branches: [main, master]
+    branches: [main, master, feature/complete-functions-review]
 
 jobs:
   build-apk:
