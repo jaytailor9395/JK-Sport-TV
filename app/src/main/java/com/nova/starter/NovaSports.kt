@@ -108,7 +108,10 @@ private object NovaSportsRepository {
             (if (e.startAt > 0L) 1 else 0)
 
     private fun isSameEvent(a: SportsEvent, b: SportsEvent): Boolean {
-        if (a.source == b.source && a.id == b.id) return true
+        // Some feeds reuse IDs across different events; never merge on provider ID alone.
+        val aTitle = normalize(a.title)
+        val bTitle = normalize(b.title)
+        if (a.source == b.source && a.id == b.id && aTitle == bTitle) return true
         val aSport = normalize(a.sport)
         val bSport = normalize(b.sport)
         val genericSports = setOf("", "featured", "all", "sport", "sport 1", "sport 2", "sport 3", "sport 4", "sport 5", "sport 6", "sport 7", "sport 8", "sport 9", "sport 10")
@@ -116,8 +119,6 @@ private object NovaSportsRepository {
             aSport != bSport && !aSport.contains(bSport) && !bSport.contains(aSport)) return false
         if (a.startAt > 0L && b.startAt > 0L &&
             kotlin.math.abs(a.startAt - b.startAt) > 3 * 3600L) return false
-        val aTitle = normalize(a.title)
-        val bTitle = normalize(b.title)
         if (aTitle == bTitle) return true
         val aTokens = aTitle.split(" ").filter { it.length > 1 }.toSet()
         val bTokens = bTitle.split(" ").filter { it.length > 1 }.toSet()
@@ -270,8 +271,13 @@ internal fun NovaSportsHome(user: FirebaseUser?, onLogout: () -> Unit) {
             val fresh = NovaSportsRepository.load()
             events = fresh
             error = fresh.isEmpty()
-        } catch (_: Exception) { error = true }
-        loading = false
+            Log.i("NOVA_HOME", "Refresh complete: ${fresh.size} events")
+        } catch (e: Exception) {
+            Log.e("NOVA_HOME", "Refresh failed", e)
+            error = true
+        } finally {
+            loading = false
+        }
     }
     LaunchedEffect(Unit) { refresh() }
 
