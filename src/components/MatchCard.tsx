@@ -103,8 +103,8 @@ export const MatchCard: React.FC<MatchCardProps> = ({
       style={swipeOffset ? { transform: `translateX(${swipeOffset}px)` } : undefined}
       className={`touch-pan-y flex items-center justify-between gap-2.5 transition-all ${
         compact
-          ? 'px-3.5 py-3 hover:bg-slate-50 dark:hover:bg-white/[0.03]'
-          : 'apk-card-3d rounded-2xl p-4'
+          ? 'group/match relative px-3.5 py-3 border-b border-slate-200/70 dark:border-white/[0.055] hover:bg-emerald-50/60 dark:hover:bg-emerald-400/[0.035] transition-colors'
+          : 'apk-card-3d rounded-2xl border border-slate-200/70 dark:border-white/[0.08] p-4 shadow-[0_12px_32px_rgba(2,6,23,0.08)]'
       }`}
     >
       <button
