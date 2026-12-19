@@ -30,6 +30,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -181,13 +183,15 @@ private val slides = listOf(
 
 @Composable private fun Welcome(start:()->Unit) {
     var drag by remember { mutableFloatStateOf(0f) }
-    Column(Modifier.fillMaxSize().padding(horizontal=28.dp).pointerInput(Unit){detectDragGestures{c,d->c.consume();drag=(drag+d.x/25f).coerceIn(-10f,10f)}},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.SpaceBetween) {
-        Spacer(Modifier.height(34.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=28.dp).pointerInput(Unit){detectDragGestures{c,d->c.consume();drag=(drag+d.x/25f).coerceIn(-10f,10f)}},horizontalAlignment=Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(12.dp))
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
             Text("N O V A",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold,letterSpacing=5.sp)
             Text("A NEW KIND OF EXPERIENCE",color=Muted,fontSize=9.sp,letterSpacing=2.5.sp)
         }
+        Spacer(Modifier.height(20.dp))
         Orb()
+        Spacer(Modifier.height(16.dp))
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
             Text("Welcome to\nyour next chapter.",color=Color.White,fontSize=34.sp,lineHeight=41.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
             Spacer(Modifier.height(14.dp))
@@ -197,28 +201,28 @@ private val slides = listOf(
             MainButton("Get started",start)
             Spacer(Modifier.height(24.dp))
             Text("DESIGNED TO FEEL DIFFERENT",color=Muted.copy(alpha=.7f),fontSize=9.sp,letterSpacing=2.sp)
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(18.dp))
         }
     }
 }
 
 @Composable private fun Onboarding(index:Int,back:()->Unit,next:()->Unit,skip:()->Unit) {
     val item=slides[index]
-    Column(Modifier.fillMaxSize().padding(horizontal=26.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().padding(top=22.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=26.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().padding(top=12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
             Surface(onClick=back,shape=CircleShape,color=Color.White.copy(alpha=.08f)){Icon(Icons.Rounded.ArrowBack,null,tint=Color.White,modifier=Modifier.padding(12.dp).size(20.dp))}
             Text("0${index+1}  /  03",color=Muted,fontSize=11.sp,letterSpacing=2.sp)
             Text("Skip",color=Muted,fontSize=13.sp,modifier=Modifier.clip(CircleShape).clickable{skip()}.padding(10.dp))
         }
-        Spacer(Modifier.weight(1f))
-        Box(Modifier.size(250.dp),contentAlignment=Alignment.Center) {
+        Spacer(Modifier.height(22.dp))
+        Box(Modifier.size(220.dp),contentAlignment=Alignment.Center) {
             Box(Modifier.size(218.dp).background(Violet.copy(alpha=.09f),CircleShape))
             Box(Modifier.size(176.dp).background(Brush.linearGradient(listOf(Color(0xFF9C8FFF),Color(0xFF30276B))),RoundedCornerShape(48.dp)))
             Text(item.mark,color=Color.White,fontSize=88.sp,fontWeight=FontWeight.ExtraLight)
             Box(Modifier.align(Alignment.TopEnd).offset(x=(-28).dp,y=32.dp).size(28.dp).background(Aqua,CircleShape))
             Box(Modifier.align(Alignment.BottomStart).offset(x=22.dp,y=(-34).dp).size(13.dp).background(Color.White,CircleShape))
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(24.dp))
         Text(item.tag,color=Aqua,fontSize=10.sp,letterSpacing=2.5.sp,fontWeight=FontWeight.Bold)
         Spacer(Modifier.height(15.dp))
         Text(item.title,color=Color.White,fontSize=31.sp,lineHeight=38.sp,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
@@ -228,19 +232,20 @@ private val slides = listOf(
         Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){repeat(3){i->Box(Modifier.width(if(i==index)26.dp else 7.dp).height(6.dp).clip(CircleShape).background(if(i==index)Violet else Color.White.copy(alpha=.2f)))}}
         Spacer(Modifier.height(30.dp))
         MainButton(if(index==2)"Continue" else "Next",next)
-        Spacer(Modifier.height(34.dp))
+        Spacer(Modifier.height(18.dp))
     }
 }
 
 @Composable private fun Permissions(onNotify:()->Unit,finish:()->Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal=26.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.SpaceBetween) {
-        Spacer(Modifier.height(30.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=26.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(16.dp))
         Box(Modifier.size(210.dp),contentAlignment=Alignment.Center) {
             Box(Modifier.size(190.dp).background(Violet.copy(alpha=.1f),CircleShape))
             Box(Modifier.size(140.dp).background(Brush.linearGradient(listOf(Color(0xFF8F7EFF),Color(0xFF28205F))),RoundedCornerShape(42.dp)),contentAlignment=Alignment.Center) {
                 Icon(Icons.Rounded.Security,null,tint=Color.White,modifier=Modifier.size(76.dp))
             }
         }
+        Spacer(Modifier.height(22.dp))
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
             Text("YOUR PRIVACY, YOUR CHOICE",color=Aqua,fontSize=10.sp,letterSpacing=2.sp,fontWeight=FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
@@ -259,7 +264,7 @@ private val slides = listOf(
             MainButton("Enable notifications",onNotify)
             Spacer(Modifier.height(12.dp))
             Text("Not now",color=Muted,fontSize=13.sp,modifier=Modifier.clip(CircleShape).clickable{finish()}.padding(10.dp))
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
         }
     }
 }
