@@ -37,7 +37,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   favoritesEnabled: true,
   remindersEnabled: true,
   notificationsAllowed: false,
-  syncIntervalSec: 30,
+  syncIntervalSec: 60,
 };
 
 export interface MatchReminder {
