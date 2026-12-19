@@ -73,7 +73,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -178,6 +177,19 @@ fun NovaFlow(onNotify: () -> Unit, initialStage: Int = 0, onOnboardingComplete: 
     val intro = remember { Animatable(0f) }   // logo + waves + card rise (first launch)
     val pos = remember { Animatable(0f) }     // animated stage position 0..5
     var stage by remember { mutableIntStateOf(initialStage) }
+    var googleSignInRequested by remember { mutableStateOf(false) }
+
+    // Keep sign-in work in the stable parent; the animated card can be disposed
+    // while Android opens the Google account chooser.
+    LaunchedEffect(googleSignInRequested) {
+        if (googleSignInRequested) {
+            try {
+                onGoogleSignIn()
+            } finally {
+                googleSignInRequested = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) { intro.animateTo(1f, tween(if (initialStage == 0) 3200 else 900, easing = LinearEasing)) }
     LaunchedEffect(stage) { pos.animateTo(stage.toFloat(), tween(900, easing = EaseInOutCubic)) }
@@ -323,7 +335,7 @@ fun NovaFlow(onNotify: () -> Unit, initialStage: Int = 0, onOnboardingComplete: 
                                 onEnable = { onNotify(); onOnboardingComplete(); goTo(5) },
                                 onSkip = { onOnboardingComplete(); goTo(5) },
                             )
-                            else -> GoogleSignInCard(onGoogleSignIn, isAuthLoading, authError)
+                            else -> GoogleSignInCard(onSignInClick = { if (!isAuthLoading) googleSignInRequested = true }, isLoading = isAuthLoading, error = authError)
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -658,8 +670,7 @@ private fun AuthTitle() {
 }
 
 @Composable
-private fun GoogleSignInCard(onGoogleSignIn: suspend () -> Unit, isLoading: Boolean, error: String?) {
-    val scope = rememberCoroutineScope()
+private fun GoogleSignInCard(onSignInClick: () -> Unit, isLoading: Boolean, error: String?) {
     Column(Modifier.fillMaxWidth()) {
         Stagger(0) { Text("YOUR ACCOUNT, SIMPLIFIED", color = Aqua, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.height(14.dp))
@@ -675,7 +686,7 @@ private fun GoogleSignInCard(onGoogleSignIn: suspend () -> Unit, isLoading: Bool
                     .clip(RoundedCornerShape(18.dp))
                     .background(Brush.horizontalGradient(listOf(Color(0xFFFFE7A8), Color(0xFFD6A64B), Color(0xFFB87924))))
                     .border(1.dp, Color(0xFFFFE3A3).copy(alpha = .55f), RoundedCornerShape(18.dp))
-                    .clickable(enabled = !isLoading) { scope.launch { onGoogleSignIn() } },
+                    .clickable(enabled = !isLoading) { onSignInClick() },
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
