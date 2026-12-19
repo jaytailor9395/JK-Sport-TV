@@ -65,40 +65,41 @@ private object NovaSportsRepository {
     )
 
     suspend fun load(): List<SportsEvent> = withContext(Dispatchers.IO) {
-        // Fetch feeds concurrently so one slow provider cannot keep the whole Home Screen blank.
+        // These LiveLive24 endpoints were verified to return JSON event arrays.
+        // Keep this first pass focused on the known-working provider; an unverified
+        // secondary provider must not hold the entire Home screen hostage.
         val feeds = buildList {
             add("Featured" to "https://livelive24.com/api/matches.json")
             add("Boxing" to "https://livelive24.com/api/boxing.json")
             addAll(categoryUrls)
         }
-        val jobs = feeds.map { (sport, address) ->
+        val results = feeds.map { (sport, address) ->
             async {
-                withTimeoutOrNull(12_000L) {
-                    runCatching { parse(fetch(address), sport, "LiveLive24") }
-                        .onFailure { Log.w("NOVA_API", "LiveLive24 feed failed: $address", it) }
-                        .getOrDefault(emptyList())
-                } ?: emptyList()
+                withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        val body = withContext(Dispatchers.IO) { fetch(address) }
+                        val parsed = parse(body, sport, "LiveLive24")
+                        Log.i("NOVA_API", "$sport: parsed ${parsed.size} events")
+                        parsed
+                    }.onFailure {
+                        Log.e("NOVA_API", "$sport feed failed: $address", it)
+                    }.getOrDefault(emptyList())
+                } ?: run {
+                    Log.w("NOVA_API", "$sport feed timed out")
+                    emptyList()
+                }
             }
-        }
-        val sportPlusJobs = (1..10).map { sportId ->
-            async {
-                withTimeoutOrNull(12_000L) {
-                    val address = "https://api.sportplustv.live/v5/matches/index?sport_id=$sportId&lang=en&offset=3600"
-                    runCatching { parse(fetch(address, sportPlus = true), "Sport $sportId", "SportPlus") }
-                        .onFailure { Log.w("NOVA_API", "SportPlus feed $sportId failed", it) }
-                        .getOrDefault(emptyList())
-                } ?: emptyList()
-            }
-        }
-        val all = (jobs + sportPlusJobs).awaitAll().flatten()
-        Log.i("NOVA_API", "Fetched ${all.size} raw events from ${feeds.size + sportPlusJobs.size} feeds")
+        }.awaitAll()
+
+        val all = results.flatten()
+        Log.i("NOVA_API", "LiveLive24 total parsed events: ${all.size}")
         val merged = mutableListOf<SportsEvent>()
         all.sortedByDescending { completeness(it) }.forEach { incoming ->
             val matchIndex = merged.indexOfFirst { existing -> isSameEvent(existing, incoming) }
             if (matchIndex < 0) merged += incoming
             else merged[matchIndex] = mergeEvents(merged[matchIndex], incoming)
         }
-        Log.i("NOVA_API", "Showing ${merged.size} unique events after merge")
+        Log.i("NOVA_API", "Unique events after merge: ${merged.size}")
         merged.sortedWith(compareBy<SportsEvent> { it.state.ordinal }.thenBy { it.startAt })
     }
 
@@ -152,8 +153,8 @@ private object NovaSportsRepository {
     private fun fetch(address: String, sportPlus: Boolean = false): String {
         val connection = URL(address).openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = 9000
-            connection.readTimeout = 9000
+            connection.connectTimeout = 4000
+            connection.readTimeout = 4000
             connection.requestMethod = "GET"
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
@@ -268,10 +269,15 @@ internal fun NovaSportsHome(user: FirebaseUser?, onLogout: () -> Unit) {
         loading = true
         error = false
         try {
-            val fresh = NovaSportsRepository.load()
-            events = fresh
-            error = fresh.isEmpty()
-            Log.i("NOVA_HOME", "Refresh complete: ${fresh.size} events")
+            val fresh = withTimeoutOrNull(20_000L) { NovaSportsRepository.load() }
+            if (fresh != null) {
+                events = fresh
+                error = fresh.isEmpty()
+                Log.i("NOVA_HOME", "Refresh complete: ${fresh.size} events")
+            } else {
+                error = true
+                Log.e("NOVA_HOME", "Refresh exceeded 20 second safety timeout")
+            }
         } catch (e: Exception) {
             Log.e("NOVA_HOME", "Refresh failed", e)
             error = true
