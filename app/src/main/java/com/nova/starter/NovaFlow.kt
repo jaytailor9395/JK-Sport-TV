@@ -335,7 +335,7 @@ fun NovaFlow(onNotify: () -> Unit, initialStage: Int = 0, onOnboardingComplete: 
                                 onEnable = { onNotify(); onOnboardingComplete(); goTo(5) },
                                 onSkip = { onOnboardingComplete(); goTo(5) },
                             )
-                            else -> GoogleSignInCard(onSignInClick = { if (!isAuthLoading) googleSignInRequested = true }, isLoading = isAuthLoading, error = authError)
+                            else -> GoogleSignInCard(onSignInClick = { if (!isAuthLoading && !googleSignInRequested) googleSignInRequested = true }, isLoading = isAuthLoading || googleSignInRequested, error = authError)
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -689,6 +689,33 @@ private fun GoogleSignInCard(onSignInClick: () -> Unit, isLoading: Boolean, erro
                     .clickable(enabled = !isLoading) { onSignInClick() },
                 contentAlignment = Alignment.Center,
             ) {
+                if (isLoading) {
+                    val shimmer by rememberInfiniteTransition(label = "google-button-shimmer")
+                        .animateFloat(
+                            initialValue = -120f,
+                            targetValue = 420f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(1050, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart,
+                            ),
+                            label = "google-shimmer-position",
+                        )
+                    Box(
+                        Modifier
+                            .offset(x = shimmer.dp)
+                            .width(92.dp)
+                            .height(60.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = .30f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            ),
+                    )
+                }
                 Row(
                     Modifier.fillMaxSize().padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
