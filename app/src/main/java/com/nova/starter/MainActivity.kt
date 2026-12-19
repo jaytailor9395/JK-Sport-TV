@@ -22,8 +22,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.rememberSharedContentState
-import androidx.compose.animation.sharedElement
 
 import android.Manifest
 import android.content.pm.PackageManager
