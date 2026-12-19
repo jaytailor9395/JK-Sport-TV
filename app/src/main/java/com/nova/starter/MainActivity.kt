@@ -19,6 +19,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -54,10 +55,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Ink = Color(0xFF05070B)
-private val Violet = Color(0xFFD6A64B)
-private val Aqua = Color(0xFFFFE3A3)
-private val Muted = Color(0xFFB8AE9C)
+internal val Ink = Color(0xFF05070B)
+internal val Violet = Color(0xFFD6A64B)
+internal val Aqua = Color(0xFFFFE3A3)
+internal val Muted = Color(0xFFB8AE9C)
 private const val NOTIFICATION_CHANNEL_ID = "nova_updates"
 
 class MainActivity : ComponentActivity() {
@@ -139,18 +140,24 @@ private val slides = listOf(
     var stage by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize().background(Ink)) {
         Atmosphere()
-        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-        AnimatedContent(stage, transitionSpec = {
-            (fadeIn(tween(380))+slideInHorizontally(tween(380)){it/9}) togetherWith
-                (fadeOut(tween(240))+slideOutHorizontally(tween(240)) {-it/12})
-        }, label="first-run-flow") { s ->
-            when(s) {
-                0 -> Welcome { stage=1 }
-                in 1..3 -> Onboarding(s-1, back={stage=s-1}, next={stage=if(s==3)4 else s+1}, skip={stage=4})
-                else -> Permissions(onNotify=onNotify, finish={stage=4})
+        // Stages 0..4: welcome, onboarding, permissions. Stage 5: login / sign up.
+        AnimatedVisibility(stage < 5, exit = fadeOut(tween(300))) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            AnimatedContent(stage, transitionSpec = {
+                (fadeIn(tween(380))+slideInHorizontally(tween(380)){it/9}) togetherWith
+                    (fadeOut(tween(240))+slideOutHorizontally(tween(240)) {-it/12})
+            }, label="first-run-flow") { s ->
+                when(s) {
+                    0 -> Welcome { stage=1 }
+                    in 1..3 -> Onboarding(s-1, back={stage=s-1}, next={stage=if(s==3)4 else s+1}, skip={stage=4})
+                    else -> Permissions(onNotify={ onNotify(); stage=5 }, finish={stage=5})
+                }
+            }
             }
         }
-        }
+        // Not wrapped in safeDrawingPadding: the waves are full-bleed and AuthScreen handles
+        // status bar / navigation bar / keyboard insets itself.
+        AnimatedVisibility(stage >= 5, enter = fadeIn(tween(350))) { AuthScreen() }
     }
 }
 
@@ -312,7 +319,7 @@ private val slides = listOf(
     }
 }
 
-@Composable private fun MainButton(label:String,action:()->Unit) {
+@Composable internal fun MainButton(label:String,action:()->Unit) {
     Button(onClick=action,modifier=Modifier.fillMaxWidth().height(58.dp),shape=RoundedCornerShape(19.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD6A64B),contentColor=Color(0xFF171006)),elevation=ButtonDefaults.buttonElevation(defaultElevation=8.dp,pressedElevation=1.dp)) {
         Text(label,fontSize=15.sp,fontWeight=FontWeight.SemiBold); Spacer(Modifier.width(10.dp)); Icon(Icons.Rounded.ArrowForward,null,modifier=Modifier.size(18.dp))
     }
