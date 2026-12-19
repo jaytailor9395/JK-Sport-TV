@@ -171,7 +171,7 @@ private val slides = listOf(
         drawCircle(Brush.radialGradient(listOf(Violet.copy(alpha=.30f*pulse),Color.Transparent)),size.minDimension*.66f,androidx.compose.ui.geometry.Offset(w*.86f,h*.18f+drift))
         drawCircle(Brush.radialGradient(listOf(Aqua.copy(alpha=.17f),Color.Transparent)),size.minDimension*.54f,androidx.compose.ui.geometry.Offset(w*.02f,h*.82f-drift))
         // Soft diagonal energy beam
-        rotate(sweep, pivotX=w*.5f, pivotY=h*.5f) {
+        rotate(sweep, pivot=androidx.compose.ui.geometry.Offset(w*.5f, h*.5f)) {
             drawRect(Brush.linearGradient(listOf(Color.Transparent, Violet.copy(alpha=.055f), Color.Transparent)), topLeft=androidx.compose.ui.geometry.Offset(0f,h*.22f), size=androidx.compose.ui.geometry.Size(w,h*.13f))
         }
         // Multi-depth particle field with independent drift and twinkle
@@ -195,11 +195,11 @@ private val slides = listOf(
     Box(Modifier.size(238.dp).offset(y=bob.dp).graphicsLayer { scaleX=breathe; scaleY=breathe },contentAlignment=Alignment.Center) {
         Box(Modifier.size(214.dp).blur(34.dp).background(Violet.copy(alpha=.30f),CircleShape))
         Canvas(Modifier.size(230.dp)) {
-            rotate(spin, pivotX=size.width*.5f, pivotY=size.height*.5f) {
+            rotate(spin, pivot=androidx.compose.ui.geometry.Offset(size.width*.5f, size.height*.5f)) {
                 drawOval(Color.White.copy(alpha=.48f),topLeft=androidx.compose.ui.geometry.Offset(size.width*.05f,size.height*.31f),size=androidx.compose.ui.geometry.Size(size.width*.90f,size.height*.38f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))
                 drawCircle(Aqua,radius=4.dp.toPx(),center=androidx.compose.ui.geometry.Offset(size.width*.94f,size.height*.49f))
             }
-            rotate(-spin*.62f, pivotX=size.width*.5f, pivotY=size.height*.5f) {
+            rotate(-spin*.62f, pivot=androidx.compose.ui.geometry.Offset(size.width*.5f, size.height*.5f)) {
                 drawOval(Violet.copy(alpha=.75f),topLeft=androidx.compose.ui.geometry.Offset(size.width*.13f,size.height*.20f),size=androidx.compose.ui.geometry.Size(size.width*.74f,size.height*.60f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
             }
         }
@@ -256,7 +256,7 @@ private val slides = listOf(
             Box(Modifier.size(176.dp).offset(y=floatY.dp).graphicsLayer { rotationZ=tilt; shadowElevation=28f; cameraDistance=18f }.background(Brush.linearGradient(listOf(Color(0xFFFFE4A6),Color(0xFFB77A28),Color(0xFF39230B))),RoundedCornerShape(48.dp)))
             Text(item.mark,color=Color.White,fontSize=88.sp,fontWeight=FontWeight.ExtraLight,modifier=Modifier.offset(y=floatY.dp).graphicsLayer { rotationZ=tilt*.45f })
             Canvas(Modifier.size(210.dp)) {
-                rotate(tilt*3f, pivotX=size.width*.5f, pivotY=size.height*.5f) {
+                rotate(tilt*3f, pivot=androidx.compose.ui.geometry.Offset(size.width*.5f, size.height*.5f)) {
                     drawOval(Aqua.copy(alpha=.72f),topLeft=androidx.compose.ui.geometry.Offset(size.width*.04f,size.height*.36f),size=androidx.compose.ui.geometry.Size(size.width*.92f,size.height*.28f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
                 }
             }
@@ -285,7 +285,7 @@ private val slides = listOf(
         val permissionSpin by permissionMotion.animateFloat(0f,360f,infiniteRepeatable(tween(18000,easing=LinearEasing)),label="permission-spin")
         Box(Modifier.size(210.dp),contentAlignment=Alignment.Center) {
             Canvas(Modifier.size(204.dp)) {
-                rotate(permissionSpin, pivotX=size.width*.5f, pivotY=size.height*.5f) {
+                rotate(permissionSpin, pivot=androidx.compose.ui.geometry.Offset(size.width*.5f, size.height*.5f)) {
                     drawCircle(Aqua.copy(alpha=.55f),radius=size.minDimension*.47f,style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
                     drawCircle(Violet.copy(alpha=.8f),radius=4.dp.toPx(),center=androidx.compose.ui.geometry.Offset(size.width*.96f,size.height*.5f))
                 }
