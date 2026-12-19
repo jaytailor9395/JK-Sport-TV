@@ -1,5 +1,30 @@
 package com.nova.starter
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.rememberSharedContentState
+import androidx.compose.animation.sharedElement
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.app.NotificationChannel
@@ -154,32 +179,318 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun NovaHome(user: FirebaseUser?, onLogout: () -> Unit) {
+    var selectedMatch by remember { mutableStateOf<NovaMatch?>(null) }
+
+    SharedTransitionLayout {
+        AnimatedContent(
+            targetState = selectedMatch,
+            transitionSpec = {
+                (fadeIn(tween(260)) + scaleIn(initialScale = .96f, animationSpec = tween(420))) togetherWith
+                    fadeOut(tween(180))
+            },
+            label = "nova-home-player"
+        ) { match ->
+            if (match == null) {
+                NovaHomeFeed(
+                    user = user,
+                    onLogout = onLogout,
+                    onMatchClick = { selectedMatch = it },
+                    playerTransition = this
+                )
+            } else {
+                NovaPlayerSurface(
+                    match = match,
+                    onBack = { selectedMatch = null },
+                    playerTransition = this
+                )
+            }
+        }
+    }
+}
+
+private data class NovaMatch(
+    val id: String,
+    val competition: String,
+    val title: String,
+    val teams: String,
+    val accent: Color
+)
+
+private val novaMatches = listOf(
+    NovaMatch("nova-live-1", "CRICKET • INTERNATIONAL", "India vs Australia", "IND  •  AUS", Color(0xFFFFD477)),
+    NovaMatch("nova-live-2", "FOOTBALL • LEAGUE", "Real Madrid vs Barcelona", "RMA  •  BAR", Color(0xFFE8B95E)),
+    NovaMatch("nova-live-3", "CRICKET • T20", "Mumbai vs Chennai", "MUM  •  CHE", Color(0xFFFFE3A3))
+)
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedTransitionScope.NovaHomeFeed(
+    user: FirebaseUser?,
+    onLogout: () -> Unit,
+    onMatchClick: (NovaMatch) -> Unit,
+    playerTransition: AnimatedVisibilityScope
+) {
+    val listState = rememberLazyListState()
+    val collapseTarget by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 150f).coerceIn(0f, 1f)
+        }
+    }
+    val collapse by animateFloatAsState(
+        targetValue = collapseTarget,
+        animationSpec = spring(dampingRatio = .86f, stiffness = 260f),
+        label = "nova-header-collapse"
+    )
+
     Box(Modifier.fillMaxSize().background(Ink)) {
-        Atmosphere()
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                Text("NOVA", color = Aqua, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-                Spacer(Modifier.height(54.dp))
-                Text("YOUR NOVA EXPERIENCE", color = Aqua, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                Text("Welcome home.", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(10.dp))
-                Text(user?.displayName?.let { "Good to see you, $it." } ?: "You're signed in and ready.", color = Muted, fontSize = 15.sp)
-                user?.email?.let { Spacer(Modifier.height(8.dp)); Text(it, color = Aqua.copy(alpha = .8f), fontSize = 13.sp) }
-                Spacer(Modifier.height(32.dp))
-                Surface(color = Color.White.copy(alpha = .06f), shape = RoundedCornerShape(22.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                        Text("Your space is ready", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(8.dp))
-                        Text("Your NOVA account is connected. Your signed-in session stays active until you log out.", color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 36.dp)
+        ) {
+            item(key = "wave-header") {
+                NovaHomeWaveHeader(collapse)
+            }
+            item(key = "welcome") {
+                Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 22.dp)) {
+                    Text("YOUR NOVA EXPERIENCE", color = Aqua, fontSize = 10.sp, letterSpacing = 2.2.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(9.dp))
+                    Text("Welcome home.", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        user?.displayName?.let { "Good to see you, $it." } ?: "Your next big moment starts here.",
+                        color = Muted, fontSize = 14.sp
+                    )
+                }
+            }
+            item(key = "live-heading") {
+                Text(
+                    "LIVE NOW",
+                    color = Aqua,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.2.sp,
+                    modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 9.dp)
+                )
+            }
+            itemsIndexed(novaMatches, key = { _, match -> match.id }) { index, match ->
+                NovaStaggerRow(index) {
+                    NovaMatchCard(match, playerTransition) { onMatchClick(match) }
+                }
+            }
+            item(key = "continue-heading") {
+                NovaStaggerRow(3) {
+                    Text(
+                        "YOUR NOVA SPACE",
+                        color = Aqua,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.2.sp,
+                        modifier = Modifier.padding(start = 22.dp, top = 26.dp, bottom = 12.dp)
+                    )
+                }
+            }
+            item(key = "account-card") {
+                NovaStaggerRow(4) {
+                    Surface(
+                        color = Color(0xFF111923),
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                    ) {
+                        Column(Modifier.padding(20.dp)) {
+                            Text("Your account", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(7.dp))
+                            Text(user?.email ?: "Signed in to NOVA", color = Muted, fontSize = 13.sp)
+                            Spacer(Modifier.height(18.dp))
+                            Text(
+                                "LOG OUT  →",
+                                color = Aqua,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { onLogout() }
+                            )
+                        }
                     }
                 }
             }
-            Button(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Ink)) { Text("Log out", fontWeight = FontWeight.SemiBold) }
         }
+
+        AnimatedVisibility(
+            visible = collapse > .55f,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it / 2 },
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(Color(0xF205070B))
+                    .statusBarsPadding()
+                    .padding(horizontal = 22.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("NOVA", color = Aqua, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                Spacer(Modifier.weight(1f))
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = "Search",
+                    tint = Aqua,
+                    modifier = Modifier.size(25.dp).clickable { /* Search can be connected here. */ }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NovaHomeWaveHeader(collapse: Float) {
+    val headerHeight by animateDpAsState(
+        targetValue = 184.dp - 72.dp * collapse,
+        animationSpec = spring(dampingRatio = .88f, stiffness = 250f),
+        label = "nova-wave-height"
+    )
+    Box(
+        Modifier.fillMaxWidth().height(headerHeight)
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .background(Ink)
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val bands = listOf(
+                Triple(Color(0xFF3A2610), .36f, .08f),
+                Triple(Color(0xFF8C520B), .52f, .10f),
+                Triple(Color(0xFFD6A12F), .68f, .09f),
+                Triple(Color(0xFFFFE3A3), .82f, .08f)
+            )
+            bands.forEachIndexed { index, band ->
+                val y = h * (band.second - collapse * .18f)
+                val bend = h * band.third
+                val path = Path().apply {
+                    moveTo(0f, y)
+                    cubicTo(w * .28f, y - bend, w * .68f, y + bend, w, y - bend * .25f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(path, band.first)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 22.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("NOVA", color = Color(0xFFFFE3A3), fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+            Spacer(Modifier.weight(1f))
+            Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color(0xFFFFE3A3), modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedTransitionScope.NovaMatchCard(
+    match: NovaMatch,
+    playerTransition: AnimatedVisibilityScope,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = Color(0xFF111923),
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 7.dp)
+            .sharedElement(
+                rememberSharedContentState(key = "nova-match-${match.id}"),
+                animatedVisibilityScope = playerTransition
+            )
+            .clickable { onClick() }
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(match.competition, color = Aqua, fontSize = 9.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("● LIVE", color = Color(0xFFFF7777), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(17.dp))
+            Text(match.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(match.teams, color = Muted, fontSize = 12.sp, letterSpacing = 1.4.sp)
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("WATCH LIVE", color = Aqua, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = Aqua, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedTransitionScope.NovaPlayerSurface(
+    match: NovaMatch,
+    onBack: () -> Unit,
+    playerTransition: AnimatedVisibilityScope
+) {
+    Column(
+        Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Rounded.ArrowBack,
+                contentDescription = "Back",
+                tint = Aqua,
+                modifier = Modifier.size(25.dp).clickable { onBack() }
+            )
+            Spacer(Modifier.width(16.dp))
+            Text("NOVA PLAYER", color = Aqua, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.5.sp)
+        }
+        Surface(
+            color = Color(0xFF111923),
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier.fillMaxWidth().height(235.dp).padding(horizontal = 12.dp)
+                .sharedElement(
+                    rememberSharedContentState(key = "nova-match-${match.id}"),
+                    animatedVisibilityScope = playerTransition
+                )
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawRect(Brush.linearGradient(listOf(Color(0xFF2A1B0C), Color(0xFF080D15))))
+                    drawCircle(Aqua.copy(alpha = .10f), size.minDimension * .38f, center = center)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.PlayCircle, contentDescription = null, tint = Aqua, modifier = Modifier.size(54.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("PLAYER READY", color = Aqua, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                }
+            }
+        }
+        Text(match.title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 22.dp, top = 22.dp, end = 22.dp))
+        Text(match.competition, color = Muted, fontSize = 11.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+        Text("Connect your live stream source here to play this match.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp))
+    }
+}
+
+@Composable
+private fun NovaStaggerRow(index: Int, content: @Composable () -> Unit) {
+    var visible by remember { mutableStateOf(false) }
+    val offset = remember { Animatable(22f) }
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(index * 95L)
+        visible = true
+        launch { offset.animateTo(0f, tween(430, easing = FastOutSlowInEasing)) }
+        launch { alpha.animateTo(1f, tween(380)) }
+    }
+    Box(Modifier.graphicsLayer { translationY = offset.value; this.alpha = alpha.value }) {
+        content()
     }
 }
 
