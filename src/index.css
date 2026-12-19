@@ -429,3 +429,77 @@ main {
   .jk-match-row > button:first-child { gap: .5rem; }
   .jk-match-row > button:last-child { gap: .2rem; }
 }
+
+
+/* JK SPORT TV — dark cinematic blue broadcast skin (replaces the old green theme). */
+:root {
+  --jk-accent: #38bdf8;
+  --jk-accent-strong: #0284c7;
+  --jk-ink: #07111f;
+  --jk-panel: #101d30;
+}
+.dark body {
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(37, 99, 235, .16), transparent 34rem),
+    radial-gradient(ellipse at 88% 18%, rgba(6, 182, 212, .10), transparent 30rem),
+    #070d18;
+}
+.jk-welcome-panel {
+  background: linear-gradient(145deg, rgba(17, 32, 54, .97), rgba(5, 13, 27, .98));
+}
+.jk-welcome-logo {
+  background: linear-gradient(145deg, #7dd3fc, #0284c7 58%, #1d4ed8);
+  box-shadow: 0 10px 0 #1e40af, 0 18px 35px rgba(14, 165, 233, .28), inset 0 2px 0 rgba(255,255,255,.55);
+}
+.jk-particle {
+  background: radial-gradient(circle at 30% 30%, #e0f2fe, #0ea5e9 55%, rgba(14,165,233,.12));
+  box-shadow: 0 0 18px rgba(56,189,248,.55);
+}
+.dark .apk-card-3d {
+  background: linear-gradient(145deg, rgba(17, 29, 48, .97), rgba(8, 16, 29, .99));
+  border-color: rgba(125, 170, 220, .16);
+}
+.dark .apk-bar-3d {
+  background: rgba(7, 15, 28, .92);
+  border-color: rgba(125, 170, 220, .14);
+}
+.dark .apk-well-3d {
+  background: rgba(4, 10, 20, .82);
+  border-color: rgba(125, 170, 220, .14);
+}
+.apk-btn-emerald-3d {
+  color: #effaff !important;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 58%, #1d4ed8 100%);
+  border-color: rgba(56, 189, 248, .62);
+  border-bottom-color: #1e40af;
+  box-shadow: 0 5px 18px -7px rgba(14, 165, 233, .5), inset 0 1px 0 rgba(255,255,255,.35);
+}
+.jk-match-row.dark,
+.dark .jk-match-row {
+  background: linear-gradient(90deg, rgba(20, 39, 66, .42), rgba(7, 15, 28, .12));
+}
+.dark .jk-match-row:hover {
+  background: linear-gradient(90deg, rgba(37, 99, 235, .14), rgba(7, 15, 28, .24));
+  border-bottom-color: rgba(56, 189, 248, .24);
+}
+
+/* Re-map remaining Tailwind emerald utilities used throughout legacy screens. */
+[class*="text-emerald"] { color: #7dd3fc !important; }
+[class*="bg-emerald"] { background-color: rgba(2, 132, 199, .18) !important; }
+[class*="border-emerald"] { border-color: rgba(56, 189, 248, .48) !important; }
+[class*="ring-emerald"] { --tw-ring-color: rgba(56, 189, 248, .55) !important; }
+[class*="shadow-emerald"] { --tw-shadow-color: rgba(14, 165, 233, .24) !important; }
+[class*="from-emerald"] { --tw-gradient-from: #0c4a6e var(--tw-gradient-from-position) !important; --tw-gradient-to: rgb(12 74 110 / 0) var(--tw-gradient-to-position) !important; }
+[class*="via-emerald"] { --tw-gradient-stops: var(--tw-gradient-from), #075985 var(--tw-gradient-via-position), var(--tw-gradient-to) !important; }
+[class*="to-emerald"] { --tw-gradient-to: #1d4ed8 var(--tw-gradient-to-position) !important; }
+[class*="hover:text-emerald"]:hover { color: #bae6fd !important; }
+[class*="hover:bg-emerald"]:hover { background-color: rgba(2, 132, 199, .22) !important; }
+[class*="hover:border-emerald"]:hover { border-color: rgba(56, 189, 248, .55) !important; }
+[class*="focus:ring-emerald"]:focus { --tw-ring-color: rgba(56, 189, 248, .6) !important; }
+.tv-remote-mode button:focus-visible,
+.tv-remote-mode a:focus-visible,
+.tv-remote-mode select:focus-visible,
+.tv-remote-mode input:focus-visible {
+  outline-color: #38bdf8;
+  box-shadow: 0 0 0 3px #38bdf8, 0 0 18px rgba(56, 189, 248, .45) !important;
+}
