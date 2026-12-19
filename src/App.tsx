@@ -537,8 +537,7 @@ export default function App() {
     if (settings.syncIntervalSec === 0 || activeTab !== 'matches') return;
     const ms = settings.syncIntervalSec * 1000;
     const id = window.setInterval(() => {
-      loadMatches(selectedSport, enabledSports, true);
-      loadSportsSummary(true);
+      if (navigator.onLine) loadMatches(selectedSport, enabledSports, false);
     }, ms);
     return () => window.clearInterval(id);
   }, [settings.syncIntervalSec, activeTab, selectedSport, enabledSports, loadMatches, loadSportsSummary]);
@@ -1584,53 +1583,6 @@ export default function App() {
                 })}
               </div>
             )}
-
-            {/* JK Sport TV Feature Hub — actions are wired to existing app capabilities. */}
-            <section aria-label="JK Sport TV feature hub" className="rounded-2xl border border-sky-400/20 bg-gradient-to-br from-[#10243d] via-[#0b1729] to-[#07111f] p-4 sm:p-5 shadow-[0_18px_50px_-30px_rgba(14,165,233,.5)]">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[.2em] text-sky-300">JK Sport TV · Experience 2.0</div>
-                  <h2 className="mt-1 text-lg sm:text-xl font-bold text-white">✨ What's New</h2>
-                  <p className="mt-0.5 text-xs text-slate-400">Your sports, streams and match tools in one place.</p>
-                </div>
-                <span className="rounded-full border border-sky-300/30 bg-sky-300/10 px-3 py-1 text-[10px] font-bold tracking-wider text-sky-200">BLUE EDITION</span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
-                <button type="button" onClick={() => setActiveTab('tv')} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">📺</span><span className="mt-2 block text-xs font-bold text-white">Smart TV Guide</span><span className="mt-1 block text-[10px] text-slate-400">Browse live channels</span>
-                </button>
-                <button type="button" onClick={() => { const live = allCategoryLiveMatches[0]; if (live) openMatchPlayer(live); else setActiveTab('matches'); }} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">▶️</span><span className="mt-2 block text-xs font-bold text-white">Advanced Player</span><span className="mt-1 block text-[10px] text-slate-400">Open a live stream</span>
-                </button>
-                <button type="button" onClick={() => { updateSetting('pipEnabled', true); notify('Picture-in-Picture preference enabled. Player/device support is required.'); }} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">🗔</span><span className="mt-2 block text-xs font-bold text-white">Picture-in-Picture</span><span className="mt-1 block text-[10px] text-slate-400">Enable player setting</span>
-                </button>
-                <button type="button" onClick={() => { updateSetting('autoFailover', !settings.autoFailover); notify(settings.autoFailover ? 'Auto server failover disabled' : 'Auto server failover enabled'); }} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">🛡️</span><span className="mt-2 block text-xs font-bold text-white">Server Health</span><span className="mt-1 block text-[10px] text-slate-400">Auto failover: {settings.autoFailover ? 'On' : 'Off'}</span>
-                </button>
-                <button type="button" onClick={() => { updateSetting('dataSaver', !settings.dataSaver); notify(settings.dataSaver ? 'Data saver disabled' : 'Data saver enabled'); }} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">⚡</span><span className="mt-2 block text-xs font-bold text-white">Performance Mode</span><span className="mt-1 block text-[10px] text-slate-400">Data saver: {settings.dataSaver ? 'On' : 'Off'}</span>
-                </button>
-                <button type="button" onClick={() => setActiveTab('settings')} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">❤️</span><span className="mt-2 block text-xs font-bold text-white">Smart Favorites</span><span className="mt-1 block text-[10px] text-slate-400">Manage teams & players</span>
-                </button>
-                <button type="button" onClick={() => setActiveTab('settings')} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">🔔</span><span className="mt-2 block text-xs font-bold text-white">Match Reminders</span><span className="mt-1 block text-[10px] text-slate-400">Manage alerts</span>
-                </button>
-                <button type="button" onClick={() => { setFrontStreamLimit('auto'); setScheduleFilter('live'); }} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">▦</span><span className="mt-2 block text-xs font-bold text-white">Multi-View</span><span className="mt-1 block text-[10px] text-slate-400">Show available live feeds</span>
-                </button>
-                <button type="button" onClick={() => { setMobileSearchOpen(true); setSearchQuery(''); }} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">🔎</span><span className="mt-2 block text-xs font-bold text-white">Search Everywhere</span><span className="mt-1 block text-[10px] text-slate-400">Find matches & tournaments</span>
-                </button>
-                <button type="button" onClick={() => setActiveTab('settings')} className="group rounded-xl border border-white/10 bg-white/[.045] p-3 text-left hover:border-sky-300/40 hover:bg-sky-400/10 transition-colors">
-                  <span className="text-xl">⚙️</span><span className="mt-2 block text-xs font-bold text-white">All Settings</span><span className="mt-1 block text-[10px] text-slate-400">Personalize your app</span>
-                </button>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/10 pt-3 text-[10px] text-slate-400">
-                <span>Also planned: Chromecast / Android TV casting</span><span>•</span><span>App Lock</span><span>•</span><span>Recently Watched</span><span>•</span><span>Stats & News hub</span>
-              </div>
-            </section>
 
             {/* Schedule Date Tabs + Front Stream Quick Selector */}
             <div className="flex flex-wrap items-center justify-between gap-3">
