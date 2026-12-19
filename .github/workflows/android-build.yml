@@ -32,6 +32,8 @@ jobs:
           gradle-version: '8.13'
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
+      - name: Print debug signing fingerprints
+        run: keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -41,6 +43,9 @@ jobs:
       - name: Restore permanent release signing key
         if: ${{ github.event_name != 'pull_request' && env.NOVA_KEYSTORE_BASE64 != '' }}
         run: echo "$NOVA_KEYSTORE_BASE64" | base64 --decode > app/release-key.jks
+      - name: Print permanent release signing fingerprints
+        if: ${{ github.event_name != 'pull_request' && env.NOVA_KEYSTORE_BASE64 != '' }}
+        run: keytool -list -v -keystore app/release-key.jks -storepass "$NOVA_STORE_PASSWORD" -alias "$NOVA_KEY_ALIAS"
       - name: Build permanently signed release APK
         if: ${{ github.event_name != 'pull_request' && env.NOVA_KEYSTORE_BASE64 != '' }}
         run: gradle --no-daemon :app:assembleRelease
